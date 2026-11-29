@@ -1,0 +1,102 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  DATA_DIR,
+  STARTER_OWNER_ID,
+  getBookIndex,
+  indexUploadedBook,
+  reindexTenantEmbeddings,
+  type BookIndexFile,
+} from './libraryStore.ts';
+import { ensureTenantDirectories } from './tenantRegistry.ts';
+
+export interface StarterManifestEntry {
+  id: string;
+  title: string;
+  author: string;
+  category: string;
+  volumes: number;
+  edition: string;
+  pages: number;
+  chars: number;
+  source: string;
+  licence: string;
+  sourceName: string;
+}
+
+export const STARTER_SRC_DIR = path.resolve(process.cwd(), 'data', 'starter');
+
+export function readStarterManifest(srcDir = STARTER_SRC_DIR): StarterManifestEntry[] {
+  const file = path.join(srcDir, 'manifest.json');
+  if (!fs.existsSync(file)) return [];
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8')) as StarterManifestEntry[];
+  } catch {
+    return [];
+  }
+}
+
+/** Builds (once) a lexical index for every starter book under the shared `starter` tenant. */
+export async function ensureStarterLibrary(
+  dataDir = DATA_DIR,
+  srcDir = STARTER_SRC_DIR
+): Promise<{ indexed: string[]; skipped: string[] }> {
+  const indexed: string[] = [];
+  const skipped: string[] = [];
+  const dirs = ensureTenantDirectories(dataDir, STARTER_OWNER_ID);
+  for (const entry of readStarterManifest(srcDir)) {
+    const txtPath = path.join(srcDir, `${entry.id}.txt`);
+    if (!fs.existsSync(txtPath)) continue;
+    if (fs.existsSync(path.join(dirs.indexes, `${entry.id}.json`))) {
+      skipped.push(entry.id);
+      continue;
+    }
+    await indexUploadedBook({
+      bookId: entry.id,
+      ownerId: STARTER_OWNER_ID,
+      title: entry.title,
+      author: entry.author,
+      category: entry.category,
+      edition: entry.edition,
+      volumesCount: entry.volumes,
+      fileBuffer: fs.readFileSync(txtPath),
+      fileName: `${entry.id}.txt`,
+      fileType: 'txt',
+      fileUrl: entry.source,
+      skipEmbeddings: true,
+      dataDir,
+    });
+    const idxPath = path.join(dirs.indexes, `${entry.id}.json`);
+    const idx = JSON.parse(fs.readFileSync(idxPath, 'utf8')) as BookIndexFile;
+    idx.licence = entry.licence;
+    idx.sourceUrl = entry.source;
+    idx.sourceName = entry.sourceName;
+    fs.writeFileSync(idxPath, JSON.stringify(idx), 'utf8');
+    indexed.push(entry.id);
+  }
+  return { indexed, skipped };
+}
+
+/** Adds free local embeddings to the starter books (no Gemini quota). Slow on CPU, so run in background. */
+export async function embedStarterLibrary(dataDir = DATA_DIR) {
+  if (process.env.EMBEDDING_PROVIDER?.trim().toLowerCase() === 'none') return { reindexed: [], skipped: [] };
+  return reindexTenantEmbeddings(STARTER_OWNER_ID, dataDir);
+}
+
+export function listStarterBooks(dataDir = DATA_DIR, srcDir = STARTER_SRC_DIR) {
+  return readStarterManifest(srcDir).map((e) => {
+    const idx = getBookIndex(e.id, STARTER_OWNER_ID, dataDir);
+    return {
+      bookId: e.id,
+      title: e.title,
+      author: e.author,
+      category: e.category,
+      edition: e.edition,
+      totalPages: idx?.totalPages ?? 0,
+      ready: Boolean(idx),
+      sourceName: e.sourceName,
+      sourceUrl: e.source,
+      licence: e.licence,
+    };
+  });
+}

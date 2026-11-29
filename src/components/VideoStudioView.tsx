@@ -1,0 +1,1161 @@
+import { useI18n } from '../i18n';
+import { type MessageKey } from '../i18n';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Download,
+  Film,
+  Loader2,
+  Mic,
+  Pause,
+  Play,
+  Send,
+  Sparkles,
+  Upload,
+  Volume2,
+} from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
+import { useStudioData } from '../contexts/StudioDataContext';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { authFetch, fetchAuthorizedMediaUrl } from '../lib/apiClient';
+import { getDimensions, loadImageElement, renderSceneToCanvas } from '../lib/canvasRenderer';
+import type { StudioScene, VideoProject } from '../types/studio';
+import { AuthorizedAudio, AuthorizedDownloadLink } from './AuthorizedMedia';
+
+interface VideoStudioViewProps {
+  initialStoryId: string | null;
+  initialMode: 'whiteboard' | 'infographic' | 'storytelling';
+  onExportedToLibrary: () => void;
+  onSendToPublishing: (storyId: string, videoProjectId: string, videoUrl: string) => void;
+}
+
+const VOICE_OPTIONS: Array<{ id: string; labelKey: MessageKey }> = [
+  { id: 'Charon', labelKey: 'vs_v_charon' },
+  { id: 'Fenrir', labelKey: 'vs_v_fenrir' },
+  { id: 'Puck', labelKey: 'vs_v_puck' },
+  { id: 'Kore', labelKey: 'vs_v_kore' },
+  { id: 'Zephyr', labelKey: 'vs_v_zephyr' },
+];
+
+async function loadBackdrop(src?: string): Promise<HTMLImageElement | null> {
+  if (!src) return null;
+  if (src.startsWith('/media/')) {
+    try {
+      return await loadImageElement(await fetchAuthorizedMediaUrl(src));
+    } catch {
+      return null;
+    }
+  }
+  return loadImageElement(src);
+}
+
+export function VideoStudioView({
+  initialStoryId,
+  initialMode,
+  onExportedToLibrary,
+  onSendToPublishing,
+}: VideoStudioViewProps) {
+  const { t } = useI18n();
+  const { user } = useAuth();
+  const isOnline = useOnlineStatus();
+  const { stories, videoProjects, settings, saveVideoProject, markVideoExported, logActivity } = useStudioData();
+
+  const approvedStories = stories.filter((s) => s.reviewStatus === 'approved' || s.reviewStatus === 'verified');
+  const [selectedStoryId, setSelectedStoryId] = useState<string>(
+    initialStoryId || approvedStories[0]?.id || ''
+  );
+
+  const selectedStory = stories.find((s) => s.id === selectedStoryId);
+
+  const [projectId, setProjectId] = useState<string | null>(null);
+  const [mode, setMode] = useState<'whiteboard' | 'infographic' | 'storytelling'>(initialMode);
+  const [aspectRatio, setAspectRatio] = useState<'16:9' | '9:16' | '1:1'>(
+    settings?.defaultAspectRatio || '16:9'
+  );
+  const [durationSec, setDurationSec] = useState(180);
+  const [quality, setQuality] = useState<'720p' | '1080p'>('720p');
+  const [fontFamily, setFontFamily] = useState('IBM Plex Sans Arabic');
+  const [themeColor, setThemeColor] = useState(initialMode === 'whiteboard' ? 'whiteboard' : 'emerald');
+  const [voiceName, setVoiceName] = useState(settings?.defaultVoice || 'Charon');
+  const [voiceSpeed, setVoiceSpeed] = useState(1);
+  const [detailLevel, setDetailLevel] = useState<'concise' | 'balanced' | 'detailed'>('balanced');
+  const [includeAppLogo, setIncludeAppLogo] = useState(true);
+  const [channelName, setChannelName] = useState(settings?.channelName || 'حكايات من نور');
+  const [includeSourcesOutro, setIncludeSourcesOutro] = useState(true);
+  const [burnCaptions, setBurnCaptions] = useState(true);
+  const [kenBurns, setKenBurns] = useState(true);
+  const [commonsIdx, setCommonsIdx] = useState<number | null>(null);
+  const [commonsQuery, setCommonsQuery] = useState('');
+  const [commonsBusy, setCommonsBusy] = useState(false);
+  const [commonsResults, setCommonsResults] = useState<
+    Array<{ title: string; thumbUrl: string; license: string; author: string; credit: string }>
+  >([]);
+  const [producing, setProducing] = useState(false);
+  const [includeBackgroundAudio, setIncludeBackgroundAudio] = useState(false);
+  const [customAudioUrl, setCustomAudioUrl] = useState<string>('');
+
+  const [scenes, setScenes] = useState<StudioScene[]>([]);
+  const scenesRef = useRef<StudioScene[]>([]);
+  useEffect(() => {
+    scenesRef.current = scenes;
+  }, [scenes]);
+  const [activeSceneIdx, setActiveSceneIdx] = useState(0);
+  const [generatingScenes, setGeneratingScenes] = useState(false);
+  const [generatingAudioIdx, setGeneratingAudioIdx] = useState<number | 'all' | null>(null);
+  const [exportingMp4, setExportingMp4] = useState(false);
+  const [exportedUrl, setExportedUrl] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // Live Preview Playback state
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [sceneProgress, setSceneProgress] = useState(1);
+
+  useEffect(() => {
+    setMode(initialMode);
+    if (initialMode === 'whiteboard') setThemeColor('whiteboard');
+  }, [initialMode]);
+
+  useEffect(() => {
+    if (initialStoryId) {
+      setSelectedStoryId(initialStoryId);
+      const existingProj = videoProjects.find((v) => v.storyId === initialStoryId && v.mode === initialMode);
+      if (existingProj) {
+        setProjectId(existingProj.id);
+        setScenes(existingProj.scenes);
+        setExportedUrl(existingProj.exportedVideoUrl || null);
+      }
+    }
+  }, [initialStoryId, initialMode, videoProjects.length]);
+
+  // Draw active scene on preview canvas
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const dims = getDimensions(aspectRatio, '720p');
+    canvas.width = dims.width;
+    canvas.height = dims.height;
+
+    const currentScene = scenes[activeSceneIdx] || {
+      sceneId: 'preview_placeholder',
+      order: 1,
+      title: selectedStory?.title || 'حكايات من نور – استوديو الإنتاج',
+      narrationText: 'اختر قصة معتمدة ثم اضغط "إنشاء المشاهد البصرية" لبدء الإخراج والمونتاج.',
+      subtitleText: 'اختر قصة معتمدة ثم اضغط "إنشاء المشاهد البصرية" لبدء الإخراج والمونتاج.',
+      visualPrompt: 'عمارة إسلامية هادئة خالية من تجسيد الأشخاص',
+      visualMotif: 'mosque_arch' as const,
+      sourceCitation: 'المكتبة الإسلامية الموثقة',
+      durationSec: 10,
+      backdropImage: '/src/assets/images/story_cover_architecture_1795085902379.jpg',
+    };
+
+    let active = true;
+    loadBackdrop(currentScene.backdropImage).then((img) => {
+      if (!active || !canvasRef.current) return;
+      renderSceneToCanvas({
+        canvas: canvasRef.current,
+        scene: currentScene,
+        sceneIndex: scenes.length > 0 ? activeSceneIdx : 0,
+        totalScenes: Math.max(1, scenes.length),
+        allScenes: scenes.length > 0 ? scenes : [currentScene],
+        config: {
+          mode,
+          aspectRatio,
+          themeColor,
+          fontFamily,
+          includeAppLogo,
+          channelName,
+          includeSourcesOutro,
+          title: selectedStory?.title || 'حكايات من نور',
+        },
+        progress: sceneProgress,
+        backdropImg: img,
+      });
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [
+    scenes,
+    activeSceneIdx,
+    mode,
+    aspectRatio,
+    themeColor,
+    fontFamily,
+    includeAppLogo,
+    channelName,
+    includeSourcesOutro,
+    sceneProgress,
+    selectedStory?.title,
+  ]);
+
+  // Real-time preview timer
+  useEffect(() => {
+    if (!isPlaying || scenes.length === 0) return;
+    const current = scenes[activeSceneIdx];
+    const durMs = (current?.durationSec || 8) * 1000;
+    const start = performance.now();
+    let rafId = 0;
+
+    if (current?.audioUrl && audioRef.current) {
+      fetchAuthorizedMediaUrl(current.audioUrl)
+        .then((signedUrl) => {
+          if (!audioRef.current) return;
+          audioRef.current.src = signedUrl;
+          audioRef.current.playbackRate = voiceSpeed;
+          void audioRef.current.play().catch(() => undefined);
+        })
+        .catch(() => undefined);
+    }
+
+    const tick = (now: number) => {
+      const elapsed = now - start;
+      const p = Math.min(1, elapsed / durMs);
+      setSceneProgress(p);
+      if (elapsed >= durMs) {
+        if (activeSceneIdx + 1 < scenes.length) {
+          setActiveSceneIdx((i) => i + 1);
+          setSceneProgress(0);
+        } else {
+          setIsPlaying(false);
+          setSceneProgress(1);
+        }
+        return;
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [isPlaying, activeSceneIdx, scenes, voiceSpeed]);
+
+  const handleGenerateScenes = async () => {
+    if (!user || !selectedStory) {
+      setError(t('vs_err_story'));
+      return;
+    }
+    setGeneratingScenes(true);
+    setError(null);
+
+    try {
+      const refsText = (selectedStory.references || [])
+        .map((r) => `${r.bookTitle} (${r.author}) ج${r.volume}`)
+        .join('؛ ');
+
+      const targetProjId = projectId || `vid_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const isNew = !projectId;
+
+      const res = await authFetch('/api/studio/scenes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectId: targetProjId,
+          storyId: selectedStory.id,
+          title: selectedStory.title,
+          storyText: selectedStory.revisedText || selectedStory.originalText,
+          mode,
+          durationSec,
+          detailLevel,
+          referencesText: refsText,
+        }),
+      });
+      const data = (await res.json()) as {
+        error?: string;
+        scenes: StudioScene[];
+        usage?: { tokensUsed: number; estimatedCostUsd: number };
+      };
+      if (!res.ok) throw new Error(data.error || t('vs_err_scenes'));
+
+      let nextScenes = data.scenes || [];
+      if (includeSourcesOutro && (selectedStory.references?.length || 0) > 0) {
+        nextScenes = [
+          ...nextScenes,
+          {
+            sceneId: `scene_outro_${Date.now()}`,
+            order: nextScenes.length + 1,
+            title: 'المصادر والمراجع المعتمدة',
+            narrationText: 'تم توثيق أحداث هذه القصة من المصادر الإسلامية المعتمدة.',
+            subtitleText: (selectedStory.references || [])
+              .slice(0, 3)
+              .map((r) => `${r.bookTitle} - ${r.author}`)
+              .join(' · '),
+            visualPrompt: 'صفحة المراجع والمصادر التراثية',
+            visualMotif: 'manuscript_scroll',
+            sourceCitation: `${selectedStory.references?.length ?? 0} مراجع موثقة`,
+            durationSec: 6,
+            backdropImage: '/src/assets/images/story_cover_manuscript_1795085902844.jpg',
+          },
+        ];
+      }
+
+      const newProjId = targetProjId;
+      setProjectId(newProjId);
+      setScenes(nextScenes);
+      scenesRef.current = nextScenes;
+      setActiveSceneIdx(0);
+
+      await saveVideoProject(
+        {
+          id: newProjId,
+          ownerId: user.uid,
+          storyId: selectedStory.id,
+          title: selectedStory.title,
+          mode,
+          aspectRatio,
+          durationSec,
+          quality,
+          fontFamily,
+          themeColor,
+          voiceName,
+          voiceSpeed,
+          detailLevel,
+          includeAppLogo,
+          channelName,
+          includeSourcesOutro,
+          includeBackgroundAudio,
+          ...(customAudioUrl ? { customAudioUrl } : {}),
+          scenes: nextScenes,
+          exportStatus: 'draft',
+        },
+        isNew
+      );
+
+      await logActivity({
+        action: `توليد مشاهد ${mode === 'infographic' ? 'الإنفوجرافيك' : 'الفيديو'}: ${selectedStory.title}`,
+        targetType: 'video',
+        targetId: newProjId,
+        details: `${nextScenes.length} مشهد · مقاس ${aspectRatio}`,
+        aiTokensUsed: data.usage?.tokensUsed ?? 0,
+        estimatedCostUsd: data.usage?.estimatedCostUsd ?? 0,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('vs_err_scenes2'));
+    } finally {
+      setGeneratingScenes(false);
+    }
+  };
+
+  const handleGenerateTtsForScene = async (index: number) => {
+    const scene = scenes[index];
+    if (!scene || !scene.narrationText.trim()) return;
+    setGeneratingAudioIdx(index);
+    setError(null);
+
+    try {
+      const res = await authFetch('/api/studio/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: scene.narrationText,
+          voiceName,
+          voiceSpeed,
+        }),
+      });
+      const data = (await res.json()) as { error?: string; audioUrl: string };
+      if (!res.ok) throw new Error(data.error || t('vs_err_audio'));
+
+      const updated = scenes.map((s, idx) => (idx === index ? { ...s, audioUrl: data.audioUrl } : s));
+      setScenes(updated);
+      if (projectId && selectedStory && user) {
+        await saveVideoProject(
+          {
+            id: projectId,
+            ownerId: user.uid,
+            storyId: selectedStory.id,
+            title: selectedStory.title,
+            mode,
+            aspectRatio,
+            durationSec,
+            quality,
+            fontFamily,
+            themeColor,
+            voiceName,
+            voiceSpeed,
+            detailLevel,
+            includeAppLogo,
+            channelName,
+            includeSourcesOutro,
+            includeBackgroundAudio,
+            scenes: updated,
+            exportStatus: 'draft',
+          },
+          false
+        );
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('vs_err_voice'));
+    } finally {
+      setGeneratingAudioIdx(null);
+    }
+  };
+
+  const handleGenerateAllTts = async (onlyMissing = false) => {
+    if (scenes.length === 0) return;
+    setGeneratingAudioIdx('all');
+    setError(null);
+    try {
+      const updated = [...scenes];
+      for (let i = 0; i < updated.length; i++) {
+        if (!updated[i].narrationText.trim() || (onlyMissing && updated[i].audioUrl)) continue;
+        const res = await authFetch('/api/studio/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text: updated[i].narrationText,
+            voiceName,
+            voiceSpeed,
+          }),
+        });
+        const data = (await res.json()) as { error?: string; audioUrl?: string };
+        if (res.ok && data.audioUrl) {
+          updated[i] = { ...updated[i], audioUrl: data.audioUrl };
+        }
+      }
+      setScenes(updated);
+      scenesRef.current = updated;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('vs_err_voice_all'));
+    } finally {
+      setGeneratingAudioIdx(null);
+    }
+  };
+
+  const handleUploadCustomAudio = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const fd = new FormData();
+    fd.append('audio', file);
+    const res = await authFetch('/api/studio/upload-audio', { method: 'POST', body: fd });
+    const data = (await res.json()) as { audioUrl?: string; error?: string };
+    if (res.ok && data.audioUrl) {
+      setCustomAudioUrl(data.audioUrl);
+    } else {
+      setError(data.error || t('vs_err_upload'));
+    }
+  };
+
+  const handleDownloadInfographicPng = () => {
+    if (!canvasRef.current) return;
+    const url = canvasRef.current.toDataURL('image/png');
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `infographic_${Date.now()}.png`;
+    link.click();
+  };
+
+  const handleProduceAll = async () => {
+    setProducing(true);
+    setError(null);
+    try {
+      if (scenesRef.current.length === 0) await handleGenerateScenes();
+      if (scenesRef.current.length === 0) return;
+      await handleGenerateAllTts(true);
+      await handleExportMp4();
+    } finally {
+      setProducing(false);
+    }
+  };
+
+  const searchCommonsImages = async () => {
+    if (!commonsQuery.trim()) return;
+    setCommonsBusy(true);
+    setError(null);
+    try {
+      const res = await authFetch(`/api/commons/search?q=${encodeURIComponent(commonsQuery.trim())}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || t('vs_err_img_search'));
+      setCommonsResults(data.results ?? []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('vs_err_img_search'));
+    } finally {
+      setCommonsBusy(false);
+    }
+  };
+
+  const useCommonsImage = async (idx: number, title: string) => {
+    setCommonsBusy(true);
+    setError(null);
+    try {
+      const res = await authFetch('/api/commons/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || t('vs_err_img_rejected'));
+      updateSceneField(idx, { backdropImage: data.imageUrl, imageCredit: data.credit });
+      setCommonsIdx(null);
+      setCommonsResults([]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('vs_err_img_use'));
+    } finally {
+      setCommonsBusy(false);
+    }
+  };
+
+  const handleExportMp4 = async () => {
+    const scenes = scenesRef.current;
+    if (scenes.length === 0 || !user || !selectedStory) {
+      setError(t('vs_err_no_scenes'));
+      return;
+    }
+    setExportingMp4(true);
+    setError(null);
+
+    try {
+      const dims = getDimensions(aspectRatio, quality);
+      const offscreen = document.createElement('canvas');
+      offscreen.width = dims.width;
+      offscreen.height = dims.height;
+
+      const renderedSlides: Array<{ pngDataUrl: string; durationSec: number; audioUrl?: string; captionText?: string; approvalToken?: string }> = [];
+      for (let i = 0; i < scenes.length; i++) {
+        const sc = scenes[i];
+        const img = await loadBackdrop(sc.backdropImage);
+        renderSceneToCanvas({
+          canvas: offscreen,
+          scene: sc,
+          sceneIndex: i,
+          totalScenes: scenes.length,
+          allScenes: scenes,
+          config: {
+            mode,
+            aspectRatio,
+            themeColor,
+            fontFamily,
+            includeAppLogo,
+            channelName,
+            includeSourcesOutro,
+            title: selectedStory.title,
+            showSubtitleBar: !burnCaptions,
+          },
+          progress: 1,
+          backdropImg: img,
+        });
+        const frameUrl = offscreen.toDataURL('image/png');
+        // The server inspects and scans the exact frame (depiction policy) and signs an approval for it.
+        const apRes = await authFetch('/api/studio/approve-frame', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pngDataUrl: frameUrl }),
+        });
+        const ap = (await apRes.json().catch(() => ({}))) as { approvalToken?: string; error?: string };
+        if (!apRes.ok || !ap.approvalToken) {
+          throw new Error(ap.error || 'رُفض أحد المشاهد في فحص سياسة عدم التجسيد.');
+        }
+        renderedSlides.push({
+          approvalToken: ap.approvalToken,
+          pngDataUrl: frameUrl,
+          durationSec: sc.durationSec,
+          audioUrl: sc.audioUrl,
+          captionText: sc.narrationText,
+        });
+      }
+
+      const activeProjId = projectId || `vid_${Date.now()}`;
+      if (!projectId) {
+        setProjectId(activeProjId);
+        await saveVideoProject(
+          {
+            id: activeProjId,
+            ownerId: user.uid,
+            storyId: selectedStory.id,
+            title: selectedStory.title,
+            mode,
+            aspectRatio,
+            durationSec,
+            quality,
+            fontFamily,
+            themeColor,
+            voiceName,
+            voiceSpeed,
+            detailLevel,
+            includeAppLogo,
+            channelName,
+            includeSourcesOutro,
+            includeBackgroundAudio,
+            scenes,
+            exportStatus: 'draft',
+          },
+          true
+        );
+      }
+
+      const res = await authFetch('/api/studio/export-mp4', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectId: activeProjId,
+          storyId: selectedStory.id,
+          width: dims.width,
+          height: dims.height,
+          scenes: renderedSlides,
+          customAudioUrl: customAudioUrl || undefined,
+          burnCaptions,
+          reveal: mode === 'whiteboard',
+          kenBurns: mode === 'storytelling' && kenBurns,
+        }),
+      });
+      const data = (await res.json()) as { error?: string; videoUrl: string; totalDurationSec: number };
+      if (!res.ok) throw new Error(data.error || t('vs_err_export'));
+
+      setExportedUrl(data.videoUrl);
+      await markVideoExported(activeProjId, data.videoUrl);
+      await logActivity({
+        action: `تصدير فيديو MP4: ${selectedStory.title}`,
+        targetType: 'video',
+        targetId: activeProjId,
+        details: `${quality} · ${aspectRatio} · ${data.totalDurationSec} ثانية`,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('vs_err_export2'));
+    } finally {
+      setExportingMp4(false);
+    }
+  };
+
+  const updateSceneField = (idx: number, patch: Partial<StudioScene>) => {
+    setScenes((prev) => prev.map((s, i) => (i === idx ? { ...s, ...patch } : s)));
+  };
+
+  const currentProject: VideoProject | undefined = videoProjects.find((v) => v.id === projectId);
+
+  return (
+    <div className="space-y-8">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="text-2xl font-bold text-[#14201B] dark:text-[#F1F5F3]">
+            {mode === 'infographic' ? t('vs_title_info') : t('vs_title_video')}
+          </h2>
+          <p className="text-sm text-[#4F5E57] dark:text-[#A3B4AD]">
+            {t('vs_intro')}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-1 p-1 bg-[#EAECE7] dark:bg-[#1B2A25] rounded-lg">
+          {(
+            [
+              { id: 'whiteboard', label: t('mode_whiteboard') },
+              { id: 'infographic', label: t('mode_infographic') },
+              { id: 'storytelling', label: t('mode_story') },
+            ] as const
+          ).map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => {
+                setMode(m.id);
+                if (m.id === 'whiteboard') setThemeColor('whiteboard');
+              }}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                mode === m.id
+                  ? 'bg-white dark:bg-[#16211E] text-[#14201B] dark:text-[#F1F5F3] shadow-xs'
+                  : 'text-[#5E6D66] dark:text-[#98ABA3]'
+              }`}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Studio Config & Preview Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Controls Panel */}
+        <div className="lg:col-span-5 bg-white dark:bg-[#16211E] border border-[#E4E6E1] dark:border-[#243530] rounded-xl p-5 space-y-4">
+          <label className="block space-y-1.5 text-xs">
+            <span className="font-semibold block">{t('vs_f_story')}</span>
+            <select
+              value={selectedStoryId}
+              onChange={(e) => setSelectedStoryId(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg border border-[#E4E6E1] dark:border-[#243530] bg-[#F8F8F6] dark:bg-[#111B18] text-sm"
+            >
+              <option value="">{t('vs_choose')}</option>
+              {stories.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.title} ({s.reviewStatus === 'approved' ? t('sv_approved') : t('status_under_review')})
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div className="grid grid-cols-2 gap-3 text-xs">
+            <label className="space-y-1">
+              <span className="font-medium block">{t('vs_f_duration')}</span>
+              <select
+                value={durationSec}
+                onChange={(e) => setDurationSec(Number(e.target.value))}
+                className="w-full px-2.5 py-2 rounded-lg border border-[#E4E6E1] dark:border-[#243530] bg-[#F8F8F6] dark:bg-[#111B18]"
+              >
+                <option value={30}>{t('vs_d30')}</option>
+                <option value={60}>{t('vs_d60')}</option>
+                <option value={180}>{t('vs_d180')}</option>
+                <option value={300}>{t('vs_d300')}</option>
+                <option value={600}>{t('vs_d600')}</option>
+              </select>
+            </label>
+
+            <label className="space-y-1">
+              <span className="font-medium block">{t('vs_f_size')}</span>
+              <select
+                value={aspectRatio}
+                onChange={(e) => setAspectRatio(e.target.value as '16:9' | '9:16' | '1:1')}
+                className="w-full px-2.5 py-2 rounded-lg border border-[#E4E6E1] dark:border-[#243530] bg-[#F8F8F6] dark:bg-[#111B18]"
+              >
+                <option value="16:9">{t('vs_r169')}</option>
+                <option value="9:16">{t('vs_r916')}</option>
+                <option value="1:1">{t('vs_r11')}</option>
+              </select>
+            </label>
+
+            <label className="space-y-1">
+              <span className="font-medium block">{t('vs_f_quality')}</span>
+              <select
+                value={quality}
+                onChange={(e) => setQuality(e.target.value as '720p' | '1080p')}
+                className="w-full px-2.5 py-2 rounded-lg border border-[#E4E6E1] dark:border-[#243530] bg-[#F8F8F6] dark:bg-[#111B18]"
+              >
+                <option value="720p">HD 720p</option>
+                <option value="1080p">Full HD 1080p</option>
+              </select>
+            </label>
+
+            <label className="space-y-1">
+              <span className="font-medium block">{t('vs_f_colors')}</span>
+              <select
+                value={themeColor}
+                onChange={(e) => setThemeColor(e.target.value)}
+                className="w-full px-2.5 py-2 rounded-lg border border-[#E4E6E1] dark:border-[#243530] bg-[#F8F8F6] dark:bg-[#111B18]"
+              >
+                <option value="whiteboard">{t('vs_c_white')}</option>
+                <option value="emerald">{t('vs_c_emerald')}</option>
+                <option value="parchment">{t('vs_c_parchment')}</option>
+                <option value="night">{t('vs_c_night')}</option>
+              </select>
+            </label>
+
+            <label className="space-y-1">
+              <span className="font-medium block">{t('vs_f_voice')}</span>
+              <select
+                value={voiceName}
+                onChange={(e) => setVoiceName(e.target.value)}
+                className="w-full px-2.5 py-2 rounded-lg border border-[#E4E6E1] dark:border-[#243530] bg-[#F8F8F6] dark:bg-[#111B18]"
+              >
+                {VOICE_OPTIONS.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {t(v.labelKey)}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="space-y-1">
+              <span className="font-medium block">{t('vs_speed')} ({voiceSpeed}x)</span>
+              <input
+                type="range"
+                min={0.75}
+                max={1.25}
+                step={0.05}
+                value={voiceSpeed}
+                onChange={(e) => setVoiceSpeed(Number(e.target.value))}
+                className="w-full accent-[#0D5C46]"
+              />
+            </label>
+
+            <label className="space-y-1">
+              <span className="font-medium block">{t('vs_f_font')}</span>
+              <select
+                value={fontFamily}
+                onChange={(e) => setFontFamily(e.target.value)}
+                className="w-full px-2.5 py-2 rounded-lg border border-[#E4E6E1] dark:border-[#243530] bg-[#F8F8F6] dark:bg-[#111B18]"
+              >
+                <option value="IBM Plex Sans Arabic">IBM Plex Sans Arabic</option>
+                <option value="Amiri">{t('vs_font_amiri')}</option>
+              </select>
+            </label>
+
+            <label className="space-y-1">
+              <span className="font-medium block">{t('vs_f_detail')}</span>
+              <select
+                value={detailLevel}
+                onChange={(e) => setDetailLevel(e.target.value as 'concise' | 'balanced' | 'detailed')}
+                className="w-full px-2.5 py-2 rounded-lg border border-[#E4E6E1] dark:border-[#243530] bg-[#F8F8F6] dark:bg-[#111B18]"
+              >
+                <option value="concise">{t('vs_detail_concise')}</option>
+                <option value="balanced">{t('vs_detail_balanced')}</option>
+                <option value="detailed">{t('vs_detail_detailed')}</option>
+              </select>
+            </label>
+          </div>
+
+          <label className="block space-y-1 text-xs">
+            <span className="font-medium block">{t('vs_f_channel')}</span>
+            <input
+              type="text"
+              value={channelName}
+              onChange={(e) => setChannelName(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg border border-[#E4E6E1] dark:border-[#243530] bg-[#F8F8F6] dark:bg-[#111B18]"
+            />
+          </label>
+
+          <div className="space-y-2 text-xs pt-1">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" checked={includeAppLogo} onChange={(e) => setIncludeAppLogo(e.target.checked)} />
+              <span>{t('vs_logo')}</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeSourcesOutro}
+                onChange={(e) => setIncludeSourcesOutro(e.target.checked)}
+              />
+              <span>{t('vs_refs_slide')}</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" checked={burnCaptions} onChange={(e) => setBurnCaptions(e.target.checked)} />
+              <span>{t('vs_burn')}</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" checked={kenBurns} onChange={(e) => setKenBurns(e.target.checked)} />
+              <span>{t('vs_kenburns')}</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeBackgroundAudio}
+                onChange={(e) => setIncludeBackgroundAudio(e.target.checked)}
+              />
+              <span>{t('vs_sfx')}</span>
+            </label>
+          </div>
+
+          <div className="pt-2 border-t border-[#E4E6E1] dark:border-[#243530] space-y-2">
+            <label className="block text-xs font-medium">{t('vs_ext_audio')}</label>
+            <div className="flex items-center gap-2">
+              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E4E6E1] dark:border-[#243530] text-xs cursor-pointer hover:bg-[#F3F4F1] dark:hover:bg-[#1E2E29]">
+                <Upload className="w-3.5 h-3.5" />
+                <span>{customAudioUrl ? t('vs_audio_attached') : t('vs_pick_audio')}</span>
+                <input type="file" accept="audio/*" onChange={handleUploadCustomAudio} className="hidden" />
+              </label>
+              {customAudioUrl && (
+                <button
+                  type="button"
+                  onClick={() => setCustomAudioUrl('')}
+                  className="text-xs text-red-600 hover:underline cursor-pointer"
+                >
+                  {t('remove')}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {error && (
+            <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+              {error}
+            </div>
+          )}
+
+          <button
+            type="button"
+            disabled={generatingScenes || !selectedStory || !isOnline}
+            onClick={handleGenerateScenes}
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#0D5C46] hover:bg-[#094736] text-white text-sm font-medium disabled:opacity-60 cursor-pointer"
+          >
+            {generatingScenes ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+            <span>
+              {!isOnline
+                ? t('vs_scenes_online')
+                : generatingScenes
+                ? t('vs_splitting')
+                : t('vs_make_scenes')}
+            </span>
+          </button>
+        </div>
+
+        {/* Live Preview Canvas & Export */}
+        <div className="lg:col-span-7 bg-white dark:bg-[#16211E] border border-[#E4E6E1] dark:border-[#243530] rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="text-base font-bold text-[#14201B] dark:text-[#F1F5F3]">{t('vs_preview')}</h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={scenes.length === 0}
+                onClick={() => {
+                  if (isPlaying) {
+                    setIsPlaying(false);
+                    audioRef.current?.pause();
+                  } else {
+                    setSceneProgress(0);
+                    setIsPlaying(true);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E4E6E1] dark:border-[#243530] text-xs font-medium disabled:opacity-40 cursor-pointer"
+              >
+                {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                <span>{isPlaying ? t('vs_stop_preview') : t('vs_play_preview')}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleDownloadInfographicPng}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E4E6E1] dark:border-[#243530] text-xs font-medium cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{t('vs_dl_png')}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={producing || exportingMp4 || generatingScenes || !selectedStory || !isOnline}
+                onClick={() => void handleProduceAll()}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#B48327] hover:bg-[#946a1f] text-white text-xs font-medium disabled:opacity-50 cursor-pointer"
+              >
+                {producing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Film className="w-3.5 h-3.5" />}
+                <span>{producing ? t('vs_producing') : t('vs_produce_all')}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={exportingMp4 || scenes.length === 0 || !isOnline}
+                onClick={handleExportMp4}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#0D5C46] hover:bg-[#094736] text-white text-xs font-medium disabled:opacity-50 cursor-pointer"
+              >
+                {exportingMp4 ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Film className="w-3.5 h-3.5" />}
+                <span>{!isOnline ? t('needs_connection') : exportingMp4 ? t('vs_exporting') : t('vs_export')}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-[#14201B] rounded-xl p-3 flex items-center justify-center overflow-hidden">
+            <canvas
+              ref={canvasRef}
+              className={`rounded-lg shadow-sm ${
+                aspectRatio === '9:16' ? 'max-h-[460px] w-auto' : 'w-full max-h-[420px] object-contain'
+              }`}
+            />
+            <audio ref={audioRef} className="hidden" />
+          </div>
+
+          {exportedUrl && (
+            <div className="p-4 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs">
+                <p className="font-bold text-[#0D5C46] dark:text-[#34D399]">{t('vs_export_ok')}</p>
+                <p className="text-[#4F5E57] dark:text-[#A3B4AD]">{t('vs_saved_auto')}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <AuthorizedDownloadLink
+                  href={exportedUrl}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0D5C46] text-white text-xs font-medium"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{t('vs_download')}</span>
+                </AuthorizedDownloadLink>
+                {selectedStory && currentProject && (
+                  <button
+                    type="button"
+                    onClick={() => onSendToPublishing(selectedStory.id, currentProject.id, exportedUrl)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#0D5C46]/40 text-[#0D5C46] dark:text-[#34D399] text-xs font-medium cursor-pointer"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>{t('vs_schedule')}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onExportedToLibrary}
+                  className="text-xs font-medium text-[#14201B] dark:text-[#F1F5F3] hover:underline cursor-pointer"
+                >
+                  {t('vs_open_lib')}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Scene-by-Scene Editor & TTS Generator */}
+      {scenes.length > 0 && (
+        <section className="bg-white dark:bg-[#16211E] border border-[#E4E6E1] dark:border-[#243530] rounded-xl p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E4E6E1] dark:border-[#243530] pb-3">
+            <div>
+              <h3 className="text-lg font-bold text-[#14201B] dark:text-[#F1F5F3]">
+                {t('vs_edit_title',{n: scenes.length})}
+              </h3>
+              <p className="text-xs text-[#5E6D66] dark:text-[#98ABA3]">
+                {t('vs_edit_hint')}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={generatingAudioIdx !== null || !isOnline}
+              onClick={() => void handleGenerateAllTts()}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0D5C46] hover:bg-[#094736] text-white text-xs font-medium disabled:opacity-60 cursor-pointer"
+            >
+              {generatingAudioIdx === 'all' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Volume2 className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {!isOnline
+                  ? t('needs_online')
+                  : generatingAudioIdx === 'all'
+                  ? t('vs_gen_voices')
+                  : t('vs_gen_all')}
+              </span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {scenes.map((scene, idx) => (
+              <div
+                key={scene.sceneId}
+                onClick={() => setActiveSceneIdx(idx)}
+                className={`p-4 rounded-xl border space-y-3 transition-colors cursor-pointer ${
+                  activeSceneIdx === idx
+                    ? 'border-[#0D5C46] bg-[#0D5C46]/5 dark:bg-[#0D5C46]/15'
+                    : 'border-[#E4E6E1] dark:border-[#243530]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-mono tabular-nums text-[#8C651D] dark:text-[#E5C88B]">
+                    {t('vs_scene_n',{n: idx + 1, s: scene.durationSec})}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={generatingAudioIdx !== null || !isOnline}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleGenerateTtsForScene(idx);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#E4E6E1] dark:border-[#243530] text-[11px] font-medium hover:bg-[#F3F4F1] dark:hover:bg-[#1E2E29] disabled:opacity-50 cursor-pointer"
+                    >
+                      {generatingAudioIdx === idx ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Mic className="w-3 h-3" />
+                      )}
+                      <span>{scene.audioUrl ? t('vs_regen') : t('vs_gen')}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <input
+                  type="text"
+                  value={scene.title}
+                  onChange={(e) => updateSceneField(idx, { title: e.target.value })}
+                  className="w-full px-3 py-1.5 rounded-lg border border-[#E4E6E1] dark:border-[#243530] bg-white dark:bg-[#111B18] text-xs font-bold"
+                />
+
+                <textarea
+                  rows={2}
+                  value={scene.narrationText}
+                  onChange={(e) =>
+                    updateSceneField(idx, {
+                      narrationText: e.target.value,
+                      subtitleText: e.target.value,
+                    })
+                  }
+                  className="w-full px-3 py-1.5 rounded-lg border border-[#E4E6E1] dark:border-[#243530] bg-white dark:bg-[#111B18] text-xs"
+                  placeholder={t('vs_ph_narr')}
+                />
+
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <select aria-label={t('vs_f_motif')}
+                    value={scene.visualMotif}
+                    onChange={(e) =>
+                      updateSceneField(idx, { visualMotif: e.target.value as StudioScene['visualMotif'] })
+                    }
+                    className="px-2 py-1.5 rounded-lg border border-[#E4E6E1] dark:border-[#243530] bg-white dark:bg-[#111B18]"
+                  >
+                    <option value="mosque_arch">{t('vs_s_arch')}</option>
+                    <option value="manuscript_scroll">{t('vs_s_manuscript')}</option>
+                    <option value="justice_scale">{t('vs_s_scale')}</option>
+                    <option value="caravan_map">{t('vs_s_map')}</option>
+                    <option value="desert_horizon">{t('vs_s_desert')}</option>
+                    <option value="crescent_lantern">{t('vs_s_lantern')}</option>
+                    <option value="palm_courtyard">{t('vs_s_palm')}</option>
+                    <option value="timeline_milestone">{t('vs_s_milestone')}</option>
+                  </select>
+
+                  <input
+                    type="number"
+                    min={4}
+                    max={60}
+                    value={scene.durationSec}
+                    onChange={(e) =>
+                      updateSceneField(idx, { durationSec: Math.max(4, Number(e.target.value) || 8) })
+                    }
+                    className="px-2 py-1.5 rounded-lg border border-[#E4E6E1] dark:border-[#243530] bg-white dark:bg-[#111B18] tabular-nums"
+                  />
+                </div>
+
+                <div className="text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCommonsIdx(commonsIdx === idx ? null : idx);
+                      setCommonsResults([]);
+                      setCommonsQuery('');
+                    }}
+                    className="font-medium text-[#0D5C46] dark:text-[#34D399] hover:underline cursor-pointer"
+                  >
+                    {scene.imageCredit ? t('vs_change_img') : t('vs_commons_img')}
+                  </button>
+                  {scene.imageCredit && <p className="mt-1 opacity-70">{scene.imageCredit}</p>}
+                  {commonsIdx === idx && (
+                    <div className="mt-2 space-y-2 rounded-lg border border-[#E4E6E1] p-2 dark:border-[#243530]">
+                      <p className="opacity-70">
+                        {t('vs_commons_note')}
+                      </p>
+                      <div className="flex gap-2">
+                        <input
+                          value={commonsQuery}
+                          onChange={(e) => setCommonsQuery(e.target.value)}
+                          placeholder="e.g. Arabic calligraphy manuscript"
+                          className="flex-1 rounded border border-[#E4E6E1] bg-transparent px-2 py-1 dark:border-[#243530]"
+                        />
+                        <button
+                          type="button"
+                          disabled={commonsBusy}
+                          onClick={() => void searchCommonsImages()}
+                          className="rounded bg-[#0D5C46] px-3 py-1 text-white disabled:opacity-50 cursor-pointer"
+                        >
+                          {commonsBusy ? '...' : t('search')}
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        {commonsResults.map((r) => (
+                          <div key={r.title} className="space-y-1">
+                            <img src={r.thumbUrl} alt="" className="h-20 w-full rounded object-cover" loading="lazy" />
+                            <p className="truncate opacity-70" title={r.credit}>
+                              {r.license}
+                            </p>
+                            <button
+                              type="button"
+                              disabled={commonsBusy}
+                              onClick={() => void useCommonsImage(idx, r.title)}
+                              className="font-medium text-[#0D5C46] dark:text-[#34D399] hover:underline cursor-pointer disabled:opacity-50"
+                            >
+                              {t('vs_approve_use')}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {scene.audioUrl && (
+                  <AuthorizedAudio src={scene.audioUrl} className="w-full h-8" />
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

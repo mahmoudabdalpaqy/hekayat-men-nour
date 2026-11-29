@@ -1,0 +1,280 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Multi-tenant user profile, RBAC role, account status, plan tier, quota limits, and usage counters.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "role": { "type": "string", "enum": ["admin", "reviewer", "creator"] },
+        "accountStatus": { "type": "string", "enum": ["active", "suspended"] },
+        "planTier": { "type": "string", "enum": ["free", "future"] },
+        "quotaLimits": {
+          "type": "object",
+          "properties": {
+            "maxBooks": { "type": "integer" },
+            "maxStorageBytes": { "type": "integer" },
+            "maxStories": { "type": "integer" },
+            "maxVerifications": { "type": "integer" },
+            "maxVideoProjects": { "type": "integer" },
+            "maxExports": { "type": "integer" }
+          }
+        },
+        "usageCounters": {
+          "type": "object",
+          "properties": {
+            "booksCount": { "type": "integer" },
+            "storageBytes": { "type": "integer" },
+            "storiesCount": { "type": "integer" },
+            "verificationsCount": { "type": "integer" },
+            "videoProjectsCount": { "type": "integer" },
+            "exportsCount": { "type": "integer" }
+          }
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "lastActivityAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "accountStatus", "planTier", "quotaLimits", "usageCounters", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII document containing user email and FCM device token.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 254 },
+        "fcmToken": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "IslamicBook": {
+      "title": "IslamicBook",
+      "description": "Metadata and indexing status for an uploaded Islamic reference book.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 250 },
+        "author": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "category": {
+          "type": "string",
+          "enum": [
+            "القرآن الكريم وعلومه",
+            "كتب التفسير",
+            "كتب الحديث",
+            "السيرة النبوية",
+            "قصص الأنبياء",
+            "سير الصحابة",
+            "التاريخ الإسلامي",
+            "الفقه",
+            "العقيدة",
+            "كتب التراجم والرجال",
+            "كتب أخرى"
+          ]
+        },
+        "publisher": { "type": "string", "maxLength": 200 },
+        "edition": { "type": "string", "maxLength": 100 },
+        "publishYear": { "type": "string", "maxLength": 20 },
+        "volumesCount": { "type": "integer" },
+        "language": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "fileType": { "type": "string", "enum": ["pdf", "docx", "txt"] },
+        "fileUrl": { "type": "string", "maxLength": 500 },
+        "totalPages": { "type": "integer" },
+        "chunksCount": { "type": "integer" },
+        "ocrUsed": { "type": "boolean" },
+        "copyrightConfirmed": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["indexing", "ready", "error"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "title", "author", "category", "volumesCount", "language", "fileName", "fileType", "totalPages", "chunksCount", "ocrUsed", "copyrightConfirmed", "status", "createdAt", "updatedAt"]
+    },
+    "StoryRecord": {
+      "title": "StoryRecord",
+      "description": "Islamic story draft, verification report, revised narrative, and approval state.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 250 },
+        "category": { "type": "string", "enum": ["السيرة النبوية", "قصص الصحابة", "قصص التابعين", "قصص الأنبياء", "التاريخ الإسلامي"] },
+        "originType": { "type": "string", "enum": ["user_submitted", "ai_generated"] },
+        "originalText": { "type": "string", "minLength": 1, "maxLength": 50000 },
+        "revisedText": { "type": "string", "maxLength": 50000 },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "coverImage": { "type": "string", "maxLength": 500 },
+        "targetDurationSec": { "type": "integer" },
+        "reviewStatus": { "type": "string", "enum": ["draft", "under_review", "verified", "approved", "rejected"] },
+        "publishStatus": { "type": "string", "enum": ["draft", "under_review", "approved", "scheduled", "published"] },
+        "verifiedRatio": { "type": "number" },
+        "verificationEvents": { "type": "array" },
+        "needsCorrectionEvents": { "type": "array" },
+        "unverifiedEvents": { "type": "array" },
+        "suggestions": { "type": "array" },
+        "references": { "type": "array" },
+        "narrationsDifferNote": { "type": "string", "maxLength": 3000 },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "approvedAt": { "type": "string", "maxLength": 64 },
+        "scheduledAt": { "type": "string", "maxLength": 64 },
+        "publishedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "title", "category", "originType", "originalText", "reviewStatus", "publishStatus", "verifiedRatio", "createdAt", "updatedAt"]
+    },
+    "VideoProject": {
+      "title": "VideoProject",
+      "description": "AI video and infographic production project tied to an approved story.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 250 },
+        "mode": { "type": "string", "enum": ["whiteboard", "infographic", "storytelling"] },
+        "aspectRatio": { "type": "string", "enum": ["16:9", "9:16", "1:1"] },
+        "durationSec": { "type": "integer" },
+        "quality": { "type": "string", "enum": ["720p", "1080p"] },
+        "fontFamily": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "themeColor": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "voiceName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "voiceSpeed": { "type": "number" },
+        "detailLevel": { "type": "string", "enum": ["concise", "balanced", "detailed"] },
+        "includeAppLogo": { "type": "boolean" },
+        "channelName": { "type": "string", "maxLength": 120 },
+        "includeSourcesOutro": { "type": "boolean" },
+        "includeBackgroundAudio": { "type": "boolean" },
+        "customAudioUrl": { "type": "string", "maxLength": 500 },
+        "scenes": { "type": "array" },
+        "exportedVideoUrl": { "type": "string", "maxLength": 500 },
+        "exportStatus": { "type": "string", "enum": ["draft", "rendering", "exported"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "storyId", "title", "mode", "aspectRatio", "durationSec", "quality", "fontFamily", "themeColor", "voiceName", "voiceSpeed", "detailLevel", "includeAppLogo", "includeSourcesOutro", "includeBackgroundAudio", "scenes", "exportStatus", "createdAt", "updatedAt"]
+    },
+    "PublishPost": {
+      "title": "PublishPost",
+      "description": "Centralized library post linking story text, video, cover art, sources, and schedule.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "videoProjectId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 250 },
+        "shortDescription": { "type": "string", "maxLength": 1000 },
+        "fullText": { "type": "string", "minLength": 1, "maxLength": 50000 },
+        "coverImage": { "type": "string", "maxLength": 500 },
+        "videoUrl": { "type": "string", "maxLength": 500 },
+        "references": { "type": "array" },
+        "reviewStatus": { "type": "string", "enum": ["draft", "under_review", "verified", "approved"] },
+        "publishStatus": { "type": "string", "enum": ["draft", "under_review", "approved", "scheduled", "published"] },
+        "scheduledFor": { "type": "string", "maxLength": 64 },
+        "platforms": { "type": "array" },
+        "publishedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "storyId", "title", "fullText", "reviewStatus", "publishStatus", "createdAt", "updatedAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "Smart reminder or operational alert for reviews, exports, and scheduled publishing.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["publish_reminder", "unreviewed_story", "unexported_video", "scheduled_post", "system"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "relatedId": { "type": "string", "maxLength": 128 },
+        "read": { "type": "boolean" },
+        "dueAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "type", "title", "body", "read", "createdAt"]
+    },
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "User studio preferences, branding, and smart publishing reminder schedule.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "channelName": { "type": "string", "maxLength": 120 },
+        "defaultVoice": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "defaultAspectRatio": { "type": "string", "enum": ["16:9", "9:16", "1:1"] },
+        "reminderFrequency": { "type": "string", "enum": ["daily", "three_times_weekly", "custom_days"] },
+        "reminderTimes": { "type": "array" },
+        "reminderDays": { "type": "array" },
+        "weeklyPostTarget": { "type": "integer" },
+        "browserNotificationsEnabled": { "type": "boolean" },
+        "fcmConfigured": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "defaultVoice", "defaultAspectRatio", "reminderFrequency", "weeklyPostTarget", "browserNotificationsEnabled", "fcmConfigured", "updatedAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Immutable audit log of content actions and AI consumption metrics.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "targetType": { "type": "string", "enum": ["book", "story", "video", "post", "user", "settings"] },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 1000 },
+        "aiTokensUsed": { "type": "integer" },
+        "estimatedCostUsd": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "actorName", "action", "targetType", "aiTokensUsed", "estimatedCostUsd", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Multi-tenant user profile, RBAC role, account status, quota limits, and usage counters."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated PII document for user email and notification token."
+    },
+    "/books/{bookId}": {
+      "schema": { "$ref": "#/entities/IslamicBook" },
+      "description": "Uploaded Islamic reference books metadata."
+    },
+    "/stories/{storyId}": {
+      "schema": { "$ref": "#/entities/StoryRecord" },
+      "description": "Stories, source verification reports, and approval statuses."
+    },
+    "/videoProjects/{projectId}": {
+      "schema": { "$ref": "#/entities/VideoProject" },
+      "description": "Video and infographic production projects."
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/PublishPost" },
+      "description": "Scheduled and published content posts."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Smart reminders and review notifications."
+    },
+    "/settings/{userId}": {
+      "schema": { "$ref": "#/entities/UserSettings" },
+      "description": "Per-user studio and notification schedule preferences."
+    },
+    "/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Audit trail and AI usage records."
+    }
+  }
+}

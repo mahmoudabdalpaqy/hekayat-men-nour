@@ -1,0 +1,68 @@
+import 'dotenv/config';
+import express from 'express';
+import path from 'path';
+import { createApiApp } from './server/app.ts';
+import { demoAdminLookup, demoVerifier, isDemoMode } from './server/demoMode.ts';
+import { DATA_DIR } from './server/libraryStore.ts';
+import { acquireInstanceLock, resolvePort } from './server/runtimeConfig.ts';
+import { embedStarterLibrary, ensureStarterLibrary } from './server/starterLibrary.ts';
+
+// The host sets PORT (Render, Cloud Run, ...); 3000 only for local development.
+const PORT = resolvePort();
+const DEMO = isDemoMode();
+const app = createApiApp(DEMO ? { verifyToken: demoVerifier(), adminLookup: demoAdminLookup } : undefined);
+if (DEMO) console.warn('DEMO MODE: fake login, local only (127.0.0.1). Not for production.');
+
+async function startServer() {
+  const lock = acquireInstanceLock(DATA_DIR);
+  if (!lock.acquired) {
+    console.warn(`WARNING: another instance (${lock.holder?.host}, pid ${lock.holder?.pid}) is using ${DATA_DIR}. The registry and library are local files: run ONE instance per data folder or updates will be lost. (A rolling deploy overlaps briefly; a permanent second instance is not supported.)`);
+  }
+  for (const sig of ['SIGTERM', 'SIGINT'] as const) process.on(sig, () => { lock.release(); process.exit(0); });
+  ensureStarterLibrary()
+    .then((r) => {
+      if (r.indexed.length) console.log('Starter library indexed:', r.indexed.join(', '));
+      return embedStarterLibrary();
+    })
+    .then((r) => r.reindexed.length && console.log('Starter library embedded locally:', r.reindexed.join(', ')))
+    .catch((err) => console.error('Starter library indexing failed:', err));
+  if (process.env.NODE_ENV !== 'production' && !DEMO) {
+    const { createServer: createViteServer } = await import('vite'); // dev only: not needed in production images
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(process.cwd(), DEMO ? 'dist-demo' : 'dist');
+    app.use(
+      express.static(distDir, {
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('sw.js') || filePath.endsWith('manifest.webmanifest')) {
+            res.setHeader('Cache-Control', 'no-cache, max-age=0, must-revalidate');
+          }
+          if (filePath.endsWith('manifest.webmanifest')) {
+            res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+          }
+        },
+      })
+    );
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  if (DEMO) {
+    // Demo mode is loopback only: nobody else on the network can reach the fake login.
+    app.listen(PORT, '127.0.0.1', () => console.log(`Hekayat Men Nour DEMO running on http://127.0.0.1:${PORT}`));
+    return;
+  }
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Hekayat Men Nour server running on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});
