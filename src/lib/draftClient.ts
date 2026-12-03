@@ -56,7 +56,11 @@ export class DraftClient {
   constructor(private readonly db: IDBDatabase, private readonly hooks: ClientHooks = {}, private readonly now: () => string = () => new Date().toISOString()) {}
 
   /** Atomic local save. Resolves only after the transaction committed. */
-  async saveLocal(key: string, content: unknown, origin: DraftVersion['origin'] = 'local'): Promise<{ rev: number; savedAt: string }> {
+  /**
+   * `expectRev`: the head this caller last saw. If another tab saved a different user edit since then, that copy is pinned
+   * as a conflict in the same transaction (returned as foreignPinned), so two tabs never silently overwrite each other.
+   */
+  async saveLocal(key: string, content: unknown, origin: DraftVersion['origin'] = 'local', expectRev?: number): Promise<{ rev: number; savedAt: string; foreignPinned?: boolean }> {
     const text = JSON.stringify(content);
     const hash = await sha256Hex(text);
     const savedAt = this.now();
@@ -66,13 +70,22 @@ export class DraftClient {
     const heads = tx.objectStore('heads');
     const versions = tx.objectStore('versions');
     let rev = 0;
+    let foreignPinned = false;
     try {
       this.hooks.at?.('start');
       const cur = (await req(heads.get(key))) as DraftHead | undefined;
       rev = (cur?.head ?? 0) + 1;
       await req(versions.put({ key, rev, savedAt, sha256: hash, text, origin } satisfies DraftVersion));
       this.hooks.at?.('version-put');
-      const next: DraftHead = { key, head: rev, serverRevision: cur?.serverRevision ?? null, syncedLocalRev: cur?.syncedLocalRev ?? 0, updatedAt: savedAt, lastServerSavedAt: cur?.lastServerSavedAt ?? null, conflictNote: cur?.conflictNote ?? null, conflicts: cur?.conflicts };
+      let conflicts = cur?.conflicts;
+      if (cur && expectRev !== undefined && cur.head !== expectRev) {
+        const foreign = (await req(versions.get([key, cur.head]))) as DraftVersion | undefined;
+        if (foreign && foreign.origin === 'local' && foreign.sha256 !== hash && !(conflicts ?? []).some((c) => c.sha256 === foreign.sha256)) {
+          conflicts = [...(conflicts ?? []), { id: `${Date.now()}-${foreign.sha256.slice(0, 8)}`, savedAt: foreign.savedAt, foundAt: savedAt, text: foreign.text, sha256: foreign.sha256 }];
+          foreignPinned = true;
+        }
+      }
+      const next: DraftHead = { key, head: rev, serverRevision: cur?.serverRevision ?? null, syncedLocalRev: cur?.syncedLocalRev ?? 0, updatedAt: savedAt, lastServerSavedAt: cur?.lastServerSavedAt ?? null, conflictNote: cur?.conflictNote ?? null, conflicts };
       await req(heads.put(next));
       this.hooks.at?.('head-put');
       // prune only versions older than the last LOCAL_KEEP, in the same transaction that already holds the new head
@@ -85,7 +98,7 @@ export class DraftClient {
       throw e;
     }
     await finished;
-    return { rev, savedAt };
+    return { rev, savedAt, foreignPinned };
   }
 
   async getHead(key: string): Promise<DraftHead | undefined> {

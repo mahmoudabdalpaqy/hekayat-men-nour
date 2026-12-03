@@ -187,4 +187,21 @@ describe('browser draft client: atomic local copy and honest sync state', () => 
     assert.equal(f.tone, 'error'); assert.match(f.text, /تعذّر الحفظ. آخر نسخة سليمة/);
     assert.match(draftStatusText({ kind: 'failed', lastGoodAt: null, message: 'x' }).text, /لا توجد نسخة سابقة/);
   });
+
+  it('12. two tabs on one profile: the tab that saves second pins the other tab\'s different text instead of overwriting it', async () => {
+    const factory = new IDBFactory();
+    const tab1 = new DraftClient(await openDraftDb(factory as unknown as IDBFactory));
+    const tab2 = new DraftClient(await openDraftDb(factory as unknown as IDBFactory));
+    const a = await tab1.saveLocal('story', { text: 'base' });
+    const seen = a.rev; // both tabs saw rev 1
+    const t1 = await tab1.saveLocal('story', { text: 'from tab 1' }, 'local', seen);
+    assert.equal(t1.foreignPinned, false);
+    const t2 = await tab2.saveLocal('story', { text: 'from tab 2' }, 'local', seen); // tab 2 never saw tab 1's save
+    assert.equal(t2.foreignPinned, true);
+    const pinned = await tab2.getConflicts('story');
+    assert.deepEqual(pinned.map((c) => (c.content as { text: string }).text), ['from tab 1']);
+    // same text from the other tab is not a conflict
+    const t3 = await tab1.saveLocal('story', { text: 'from tab 2' }, 'local', t1.rev);
+    assert.equal(t3.foreignPinned, false);
+  });
 });

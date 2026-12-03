@@ -21,6 +21,7 @@ export function useDraft<T>(opts: { uid: string | undefined; id: string; value: 
   const keyRef = useRef('');
   const restoredRef = useRef(false);
   const lastSavedJson = useRef<string | null>(null);
+  const seenRev = useRef<number | undefined>(undefined); // head this tab last saw; a different head at save time means another tab wrote
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const applyRef = useRef(apply); applyRef.current = apply;
   const latest = useRef(value); latest.current = value;
@@ -32,8 +33,10 @@ export function useDraft<T>(opts: { uid: string | undefined; id: string; value: 
     if (json === lastSavedJson.current || isPristine(latest.current)) return;
     setState({ kind: 'saving' });
     try {
-      await c.saveLocal(key, latest.current);
+      const r = await c.saveLocal(key, latest.current, 'local', seenRev.current);
+      seenRev.current = r.rev;
       lastSavedJson.current = json;
+      if (r.foreignPinned) setNotice('عُدّلت هذه المسودة في تبويب آخر. نسخة التبويب الآخر لم تُفقد وتجدها أدناه.');
     } catch (e) {
       const head = await c.getHead(key).catch(() => undefined);
       setState({ kind: 'failed', lastGoodAt: head?.updatedAt ?? null, message: e instanceof Error ? e.message : 'save failed' });
@@ -80,6 +83,7 @@ export function useDraft<T>(opts: { uid: string | undefined; id: string; value: 
             : `النسختان مختلفتان. اخترنا نسخة هذا الجهاز لأنها الأحدث. نسخة الخادم المختلفة محفوظة وستجدها أدناه.`;
           setNotice(why);
         }
+        seenRev.current = (await c.getHead(key))?.head ?? 0;
         restoredRef.current = true;
         setState(await c.sync(key, api));
       } catch {
@@ -119,6 +123,7 @@ export function useDraft<T>(opts: { uid: string | undefined; id: string; value: 
     if (content === null) return;
     applyRef.current(content as T);
     lastSavedJson.current = JSON.stringify(content);
+    seenRev.current = (await c.getHead(key))?.head ?? 0;
     setState(await c.sync(key, api));
   };
   const discardConflict = async (cid: string) => {

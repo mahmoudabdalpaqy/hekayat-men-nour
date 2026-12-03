@@ -51,3 +51,8 @@ Not covered: a server-side history screen (the server keeps the last 5 versions 
 
 ## Checkbox/radio tap target
 scripts/mobile-checkbox-tap.mjs: a real touch at the far edge of the label row (away from the box) toggles the box: 5/5 on video studio, 5/5 on infographic, 2/2 on quotas at 360 wide. The boxes themselves are 24px; the 44px tap target is the label row.
+
+## Two tabs of one profile (real Chrome, scripts/draft-two-tabs-browser.mjs)
+Before the fix: both tabs said "saved on device and server" while their texts differed. The last save overwrote the head; the other tab's text lived only in the 5-version ring, unpinned, with no notice. Defect found by this test.
+After the fix (expectRev check inside the saveLocal transaction): the tab that saves second pins the other tab's different user edit and says so ("عُدّلت هذه المسودة في تبويب آخر..."). After 8 interleaved rounds the last text of both tabs is visible (textarea or pinned panel); a reload shows both.
+Limit: the tab that is NOT saving is not told live (no BroadcastChannel); it learns on its next save or reload. Only user edits (origin local) are pinned, not sync writes.
