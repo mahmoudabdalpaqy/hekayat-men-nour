@@ -6,6 +6,7 @@ import { buildDemoStory } from './demoStory.ts';
 import { checkAudioName, checkBookName, inspectAudioFile, inspectBookFile, UploadRejected } from './uploadInspect.ts';
 import express, { type Express } from 'express';
 import { ReaderStore, ReaderError } from './readerStore.ts';
+import { SharingStore, ShareError, SHARE_STATES, type ShareRecord, type ShareState } from './sharingStore.ts';
 import fs from 'fs';
 import multer from 'multer';
 import { partDiskStorage } from './partStorage.ts';
@@ -358,6 +359,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   // ---- Drafts (V6.3): per-account, versioned, atomic. See docs/DRAFTS_POLICY.md. Nothing here deletes a draft except the explicit DELETE. ----
   const drafts = new DraftStore(dataDir);
   const reader = new ReaderStore(dataDir);
+  const sharing = new SharingStore(dataDir);
   const draftError = (res: express.Response, err: unknown) => {
     if (err instanceof DraftError) {
       const status = { BAD_ID: 400, TOO_LARGE: 413, TOO_MANY: 409, CONFLICT: 409, NOT_FOUND: 404, CORRUPT: 500 }[err.code];
@@ -398,7 +400,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   // ---- Account export and deletion (mandate 17.9). Server-side only; the account must confirm in words. ----
   app.get('/api/account/export', security.requireAuth(), async (req, res) => {
     try {
-      const out = await buildAccountExport({ registry, drafts, firestore: trustedFs, uid: req.auth!.uid, reader: reader.get(req.auth!.uid) });
+      const out = await buildAccountExport({ registry, drafts, firestore: trustedFs, uid: req.auth!.uid, reader: reader.get(req.auth!.uid), shares: sharing.listForOwner(req.auth!.uid).map((r) => ({ ...r, reports: r.reports.map((p) => ({ id: p.id, reason: p.reason, at: p.at, status: p.status })) })) });
       res.setHeader('Content-Disposition', 'attachment; filename="hekayat-account-export.json"');
       res.json(out);
     } catch (e) { console.error('Account export failed:', e instanceof Error ? e.message : 'unknown'); res.status(500).json({ error: 'تعذّر تجهيز نسخة بياناتك.' }); }
@@ -412,6 +414,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
     }
     if (auth.role === 'admin') { res.status(403).json({ error: 'حساب المدير لا يُحذف من هنا.', code: 'ADMIN_NOT_DELETABLE' }); return; }
     try {
+      await sharing.removeOwner(auth.uid); // shared copies go first: nobody keeps reading a deleted account's story
       const report = await deleteAccountData({ registry, firestore: trustedFs, uid: auth.uid });
       console.warn(`ACCOUNT_DELETED by user uid=${auth.uid} stories=${report.storiesDeleted} failures=${report.storyDeleteFailures.length}`);
       if (report.storyDeleteFailures.length) { res.status(502).json({ error: 'لم تكتمل الإزالة. لم يُحذف شيء آخر. أعد المحاولة.', code: 'PARTIAL', report }); return; }
@@ -858,6 +861,51 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
       });
     } catch (e) { readerFail(res, e); }
   });
+
+  // ---- Sharing workflow (mandate 14): owner consent, admin review, decision log, withdrawal, reports. Story text only. ----
+  const shareFail = (res: express.Response, e: unknown) => {
+    if (e instanceof ShareError) { res.status(e.status).json({ error: e.message, code: e.code }); return; }
+    console.error('sharing failed', e instanceof Error ? e.message : String(e));
+    res.status(500).json({ error: 'تعذّر تنفيذ العملية.', code: 'SHARE_FAILED' });
+  };
+  /** Owner view: the reviewer's reasons are shown; who reported is not. */
+  const ownerView = (r: ShareRecord) => ({ id: r.id, storyId: r.storyId, state: r.state, title: r.snapshot.title, verification: r.snapshot.verification, history: r.history.map((h) => ({ at: h.at, from: h.from, to: h.to, by: h.actorRole, reason: h.reason })), openReports: r.reports.filter((p) => p.status === 'open').length, updatedAt: r.updatedAt });
+  const reviewView = (r: ShareRecord) => ({ ...ownerView(r), ownerUid: r.ownerUid, snapshot: r.snapshot, ownerConfirmedRights: r.ownerConfirmedRights, copyrightChecked: r.copyrightChecked, reports: r.reports });
+  const ownStorySnapshot = async (uid: string, storyId: unknown) => {
+    if (typeof storyId !== 'string' || !isValidSafeId(storyId)) throw new ShareError('Story id is not valid.', 400, 'BAD_INPUT');
+    const own = registry.getStoryOwner(storyId);
+    if (!own || own.ownerId !== uid) throw new ShareError('Story not found.', 404, 'NOT_FOUND');
+    const doc = await trustedFs.getDoc(`stories/${storyId}`);
+    if (!doc) throw new ShareError('Story not found.', 404, 'NOT_FOUND');
+    const refs = Array.isArray(doc.references) ? (doc.references as Array<Record<string, unknown>>).map((x) => ({ bookTitle: String(x.bookTitle ?? ''), author: String(x.author ?? ''), ...(typeof x.volume === 'number' ? { volume: x.volume } : {}) })) : [];
+    return { title: String(doc.title ?? ''), text: String(doc.revisedText || doc.originalText || ''), references: refs, verification: String(doc.reviewStatus ?? 'draft') };
+  };
+  const shareId = (req: express.Request) => String(req.params.id);
+  app.get('/api/sharing/mine', security.requireAuth(), (req, res) => { res.json({ shares: sharing.listForOwner(req.auth!.uid).map(ownerView) }); });
+  app.post('/api/sharing', security.requireAuth(), async (req, res) => {
+    try { const snap = await ownStorySnapshot(req.auth!.uid, rd(req).storyId); res.status(201).json(ownerView(await sharing.create(req.auth!.uid, String(rd(req).storyId), snap))); } catch (e) { shareFail(res, e); }
+  });
+  app.post('/api/sharing/:id/request-review', security.requireAuth(), async (req, res) => {
+    try { const cur = sharing.getForOwner(req.auth!.uid, shareId(req)); const snap = await ownStorySnapshot(req.auth!.uid, cur.storyId); res.json(ownerView(await sharing.requestReview(req.auth!.uid, shareId(req), { consent: rd(req).consent, ownsRights: rd(req).ownsRights }, snap))); } catch (e) { shareFail(res, e); }
+  });
+  app.post('/api/sharing/:id/publish', security.requireAuth(), async (req, res) => { try { res.json(ownerView(await sharing.publish(req.auth!.uid, shareId(req), rd(req).consent))); } catch (e) { shareFail(res, e); } });
+  app.post('/api/sharing/:id/withdraw', security.requireAuth(), async (req, res) => { try { res.json(ownerView(await sharing.withdraw(req.auth!.uid, shareId(req), rd(req).reason))); } catch (e) { shareFail(res, e); } });
+  // What other signed-in users can read: published story text and its references only, no owner identity, nothing from any library.
+  app.get('/api/shared/stories', security.requireAuth(), (_req, res) => { res.json({ stories: sharing.listPublished() }); });
+  app.post('/api/shared/stories/:id/report', security.requireAuth(), async (req, res) => { try { res.status(201).json(await sharing.report(req.auth!.uid, shareId(req), rd(req).reason)); } catch (e) { shareFail(res, e); } });
+  const reviewers = [security.requireAuth(), security.requireRole('admin', 'reviewer')] as const;
+  app.get('/api/admin/sharing', ...reviewers, (req, res) => {
+    const st = typeof req.query.state === 'string' ? req.query.state : undefined;
+    if (st && !SHARE_STATES.includes(st as ShareState)) { res.status(400).json({ error: 'حالة غير معروفة.', code: 'BAD_INPUT' }); return; }
+    res.json({ shares: sharing.listForReview(st as ShareState | undefined).map(reviewView) });
+  });
+  app.post('/api/admin/sharing/:id/decision', ...reviewers, async (req, res) => {
+    try { res.json(reviewView(await sharing.decide(req.auth!.uid, req.auth!.role === 'admin' ? 'admin' : 'reviewer', shareId(req), { decision: rd(req).decision, reason: rd(req).reason, copyrightChecked: rd(req).copyrightChecked }))); } catch (e) { shareFail(res, e); }
+  });
+  app.post('/api/admin/sharing/:id/takedown', ...reviewers, async (req, res) => {
+    try { res.json(reviewView(await sharing.takedown(req.auth!.uid, req.auth!.role === 'admin' ? 'admin' : 'reviewer', shareId(req), rd(req).reason))); } catch (e) { shareFail(res, e); }
+  });
+  app.post('/api/admin/sharing/:id/reports/:rid/dismiss', ...reviewers, async (req, res) => { try { await sharing.dismissReport(shareId(req), String(req.params.rid)); res.json({ ok: true }); } catch (e) { shareFail(res, e); } });
 
   // Grounded summary of one of the caller's own indexed books (page-cited, tenant-isolated)
   app.post('/api/library/book/:bookId/summarize', security.requireAuth(), async (req, res) => {
