@@ -16,6 +16,7 @@ export function useDraft<T>(opts: { uid: string | undefined; id: string; value: 
   const { uid, id, value, apply, enabled = true, isPristine } = opts;
   const [state, setState] = useState<SaveState>({ kind: 'idle' });
   const [notice, setNotice] = useState<string | null>(null);
+  const [conflicts, setConflicts] = useState<{ id: string; savedAt: string; content: unknown }[]>([]);
   const clientRef = useRef<DraftClient | null>(null);
   const keyRef = useRef('');
   const restoredRef = useRef(false);
@@ -94,5 +95,27 @@ export function useDraft<T>(opts: { uid: string | undefined; id: string; value: 
     return () => { window.removeEventListener('online', online); document.removeEventListener('visibilitychange', hide); window.removeEventListener('pagehide', hide); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return { state, notice, dismissNotice: () => setNotice(null), status: draftStatusText(state) };
+  // The other copies (after a conflict) are read again whenever the save state changes.
+  useEffect(() => {
+    const c = clientRef.current;
+    if (c && keyRef.current) void c.getConflicts(keyRef.current).then(setConflicts).catch(() => undefined);
+  }, [state]);
+
+  const adoptConflict = async (cid: string) => {
+    const c = clientRef.current; const key = keyRef.current;
+    if (!c || !key) return;
+    const content = await c.adoptConflict(key, cid);
+    if (content === null) return;
+    applyRef.current(content as T);
+    lastSavedJson.current = JSON.stringify(content);
+    setState(await c.sync(key, api));
+  };
+  const discardConflict = async (cid: string) => {
+    const c = clientRef.current; const key = keyRef.current;
+    if (!c || !key) return;
+    await c.discardConflict(key, cid);
+    setState(await c.sync(key, api));
+  };
+
+  return { conflicts, adoptConflict, discardConflict, state, notice, dismissNotice: () => setNotice(null), status: draftStatusText(state) };
 }

@@ -13,7 +13,9 @@ export interface DraftApi {
   get(id: string): Promise<{ revision: number; savedAt: string; content: unknown } | null>;
 }
 
-export interface DraftHead { key: string; head: number; serverRevision: number | null; syncedLocalRev: number; updatedAt: string; lastServerSavedAt: string | null; conflictNote: string | null }
+/** The other side's text after a conflict. Pinned: it is NOT in the 5-version ring, so autosave can never push it out. Only an explicit user action removes it. */
+export interface ConflictCopy { id: string; savedAt: string; foundAt: string; text: string; sha256: string }
+export interface DraftHead { conflicts?: ConflictCopy[]; key: string; head: number; serverRevision: number | null; syncedLocalRev: number; updatedAt: string; lastServerSavedAt: string | null; conflictNote: string | null }
 export interface DraftVersion { key: string; rev: number; savedAt: string; sha256: string; text: string; origin: 'local' | 'server' | 'server-conflict' }
 
 export type SaveState =
@@ -21,7 +23,7 @@ export type SaveState =
   | { kind: 'saving' }
   | { kind: 'local-only'; localSavedAt: string; reason: 'offline' | 'server-error' | 'pending' }
   | { kind: 'server-saved'; localSavedAt: string; serverSavedAt: string }
-  | { kind: 'conflict-kept-both'; localSavedAt: string }
+  | { kind: 'conflict-kept-both'; localSavedAt: string; otherCopies: number }
   | { kind: 'failed'; lastGoodAt: string | null; message: string };
 
 export interface ClientHooks {
@@ -70,7 +72,7 @@ export class DraftClient {
       rev = (cur?.head ?? 0) + 1;
       await req(versions.put({ key, rev, savedAt, sha256: hash, text, origin } satisfies DraftVersion));
       this.hooks.at?.('version-put');
-      const next: DraftHead = { key, head: rev, serverRevision: cur?.serverRevision ?? null, syncedLocalRev: cur?.syncedLocalRev ?? 0, updatedAt: savedAt, lastServerSavedAt: cur?.lastServerSavedAt ?? null, conflictNote: cur?.conflictNote ?? null };
+      const next: DraftHead = { key, head: rev, serverRevision: cur?.serverRevision ?? null, syncedLocalRev: cur?.syncedLocalRev ?? 0, updatedAt: savedAt, lastServerSavedAt: cur?.lastServerSavedAt ?? null, conflictNote: cur?.conflictNote ?? null, conflicts: cur?.conflicts };
       await req(heads.put(next));
       this.hooks.at?.('head-put');
       // prune only versions older than the last LOCAL_KEEP, in the same transaction that already holds the new head
@@ -113,7 +115,12 @@ export class DraftClient {
   /** One sync per draft at a time. Found in a real browser: the online event and the autosave timer synced together and the second one saw the first one's own write as a conflict. */
   sync(key: string, api: DraftApi, online?: () => boolean): Promise<SaveState> {
     const prev = this.syncChain.get(key) ?? Promise.resolve();
-    const next = prev.catch(() => undefined).then(() => this.syncOnce(key, api, online));
+    const next = prev.catch(() => undefined).then(async () => {
+      const st = await this.syncOnce(key, api, online);
+      const n = (await this.getHead(key))?.conflicts?.length ?? 0;
+      // an unresolved other copy keeps the warning on screen until the user decides, whatever the sync result
+      return st.kind === 'server-saved' && n > 0 ? ({ kind: 'conflict-kept-both', localSavedAt: st.localSavedAt, otherCopies: n } as SaveState) : st;
+    });
     this.syncChain.set(key, next);
     return next;
   }
@@ -138,6 +145,7 @@ export class DraftClient {
         conflict = true;
         // Their copy is kept as a local version (recoverable from the history), then OUR text becomes the head again and
         // is sent on top of theirs. The server keeps theirs as the previous version. Neither text is lost.
+        await this.pinConflict(key, r.current.content, r.current.savedAt);
         await this.saveLocal(key, r.current.content, 'server-conflict');
         sentRev = (await this.saveLocal(key, restored.content, 'local')).rev;
         r = await api.put(key, restored.content, r.currentRevision);
@@ -149,10 +157,43 @@ export class DraftClient {
       await done(tx);
       const after = (await this.getHead(key))!;
       if (after.syncedLocalRev !== after.head) return { kind: 'local-only', localSavedAt: after.updatedAt, reason: 'pending' };
-      return conflict ? { kind: 'conflict-kept-both', localSavedAt: savedAt } : { kind: 'server-saved', localSavedAt: savedAt, serverSavedAt: r.savedAt };
+      return conflict ? { kind: 'conflict-kept-both', localSavedAt: savedAt, otherCopies: after.conflicts?.length ?? 1 } : { kind: 'server-saved', localSavedAt: savedAt, serverSavedAt: r.savedAt };
     } catch {
       return { kind: 'local-only', localSavedAt: savedAt, reason: online() ? 'server-error' : 'offline' };
     }
+  }
+
+  private async editConflicts(key: string, fn: (list: ConflictCopy[]) => ConflictCopy[]): Promise<void> {
+    const tx = this.db.transaction('heads', 'readwrite');
+    const st = tx.objectStore('heads');
+    const cur = (await req(st.get(key))) as DraftHead | undefined;
+    if (cur) await req(st.put({ ...cur, conflicts: fn(cur.conflicts ?? []) }));
+    await done(tx);
+  }
+  async pinConflict(key: string, content: unknown, savedAt: string): Promise<void> {
+    const text = JSON.stringify(content);
+    const sha = await sha256Hex(text);
+    await this.editConflicts(key, (l) => (l.some((c) => c.sha256 === sha) ? l : [...l, { id: `${Date.now()}-${sha.slice(0, 8)}`, savedAt, foundAt: this.now(), text, sha256: sha }]));
+  }
+  async getConflicts(key: string): Promise<{ id: string; savedAt: string; content: unknown }[]> {
+    const l = (await this.getHead(key))?.conflicts ?? [];
+    const out: { id: string; savedAt: string; content: unknown }[] = [];
+    for (const c of l) if ((await sha256Hex(c.text)) === c.sha256) out.push({ id: c.id, savedAt: c.savedAt, content: JSON.parse(c.text) });
+    return out;
+  }
+  /** Swap: the other copy becomes the current draft, and the current draft is pinned in its place. Nothing is lost either way. */
+  async adoptConflict(key: string, id: string): Promise<unknown | null> {
+    const c = (await this.getHead(key))?.conflicts?.find((x) => x.id === id);
+    if (!c) return null;
+    const mine = await this.restoreLocal(key);
+    if (mine) await this.pinConflict(key, mine.content, mine.savedAt);
+    await this.editConflicts(key, (l) => l.filter((x) => x.id !== id));
+    await this.saveLocal(key, JSON.parse(c.text), 'local');
+    return JSON.parse(c.text);
+  }
+  /** Explicit user decision only: delete the other copy. */
+  async discardConflict(key: string, id: string): Promise<void> {
+    await this.editConflicts(key, (l) => l.filter((x) => x.id !== id));
   }
 
   /** Browser data was cleared: bring the server copy back into IndexedDB as a new local version. */
@@ -181,7 +222,7 @@ export function draftStatusText(state: SaveState, locale = 'ar-EG'): { text: str
         : `محفوظ على هذا الجهاز فقط · ${t(state.localSavedAt)} · لم يُحفظ على الخادم بعد، سنحاول مرة أخرى`,
       tone: 'warn',
     };
-    case 'conflict-kept-both': return { text: `وُجدت نسختان مختلفتان وتم الاحتفاظ بالاثنتين · ${t(state.localSavedAt)} · يمكنك استعادة النسخة الأخرى من السجل`, tone: 'warn' };
+    case 'conflict-kept-both': return { text: `وُجدت نسخة أخرى مختلفة من هذه المسودة (${state.otherCopies}) ولم تُفقد. نسختك الحالية محفوظة · ${t(state.localSavedAt)} · اعرض النسخة الأخرى أدناه واختر.`, tone: 'warn' };
     case 'failed': return { text: state.lastGoodAt ? `تعذّر الحفظ. آخر نسخة سليمة محفوظة ${t(state.lastGoodAt)}` : 'تعذّر الحفظ ولا توجد نسخة سابقة. لا تغلق الصفحة وانسخ نصك', tone: 'error' };
   }
 }

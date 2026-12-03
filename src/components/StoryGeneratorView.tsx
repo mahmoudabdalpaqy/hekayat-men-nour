@@ -156,7 +156,7 @@ export function StoryGeneratorView({ onOpenPage, onSavedToVerify }: StoryGenerat
         onSubmit={handleGenerate}
         className="bg-white dark:bg-[#16211E] border border-[#E4E6E1] dark:border-[#243530] rounded-xl p-6 space-y-5"
       >
-        <DraftStatus state={draft.state} notice={draft.notice} onDismiss={draft.dismissNotice} />
+        <DraftStatus draft={draft} />
         <label className="block space-y-1.5 text-xs">
           <span className="font-medium block">{t('sg_f_prompt')}</span>
           <textarea

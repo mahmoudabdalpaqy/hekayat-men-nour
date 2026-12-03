@@ -53,6 +53,28 @@ describe('browser draft client: atomic local copy and honest sync state', () => 
     assert.equal(store.get('alice', 'story').revision, 1);
   });
 
+  it('11. conflict: the other text is pinned (autosave cannot push it out of the ring), adopt swaps without loss, discard is explicit', async () => {
+    const store = new DraftStore(mkRoot()); const { api } = serverApi(store);
+    const a = await newBrowser(); const b = await newBrowser();
+    await b.client.saveLocal('s', { text: 'B-start' }); // B opened an empty/old draft first
+    await a.client.saveLocal('s', { text: 'نص A' }); assert.equal((await a.client.sync('s', api, () => true)).kind, 'server-saved');
+    await b.client.saveLocal('s', { text: 'نص B مختلف' });
+    const st = await b.client.sync('s', api, () => true);
+    assert.equal(st.kind, 'conflict-kept-both');
+    for (let i = 0; i < LOCAL_KEEP + 8; i++) await b.client.saveLocal('s', { text: `B edit ${i}` }); // far more saves than the ring holds
+    const kept = await b.client.getConflicts('s');
+    assert.equal(kept.length, 1); assert.equal(txt(kept[0].content), 'نص A');
+    assert.equal((await b.client.sync('s', api, () => true)).kind, 'conflict-kept-both', 'warning stays until the user decides');
+    const mine = txt((await b.client.restoreLocal('s'))!.content);
+    const adopted = await b.client.adoptConflict('s', kept[0].id);
+    assert.equal(txt(adopted), 'نص A');
+    const after = await b.client.getConflicts('s');
+    assert.equal(after.length, 1); assert.equal(txt(after[0].content), mine, 'my text is pinned in its place');
+    await b.client.discardConflict('s', after[0].id);
+    assert.equal((await b.client.getConflicts('s')).length, 0);
+    assert.equal((await b.client.sync('s', api, () => true)).kind, 'server-saved');
+  });
+
   it('2. offline, then back online: syncs, and only then says it is on the server', async () => {
     const store = new DraftStore(mkRoot()); const { client } = await newBrowser(); const { api } = serverApi(store);
     await client.saveLocal('story', { text: 'v1' });
@@ -91,7 +113,7 @@ describe('browser draft client: atomic local copy and honest sync state', () => 
     assert.equal((await phone.client.sync('story', a, () => true)).kind, 'server-saved');
     const st = await pc.client.sync('story', b, () => true);
     assert.equal(st.kind, 'conflict-kept-both');
-    assert.match(draftStatusText(st).text, /الاحتفاظ بالاثنتين/);
+    assert.match(draftStatusText(st).text, /ولم تُفقد/);
     // server: head is the PC text, the phone text is the previous version on the server
     assert.equal(txt(store.get('alice', 'story').content), 'PC edit');
     const dir = path.join((store as unknown as { root: string }).root, 'tenants', 'alice', 'drafts', 'story');

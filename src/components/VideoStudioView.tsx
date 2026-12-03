@@ -644,7 +644,7 @@ export function VideoStudioView({
 
   return (
     <div className="space-y-8">
-      <DraftStatus state={draft.state} notice={draft.notice} onDismiss={draft.dismissNotice} />
+      <DraftStatus draft={draft} />
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-2xl font-bold text-[#14201B] dark:text-[#F1F5F3]">
