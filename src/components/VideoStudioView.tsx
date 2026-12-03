@@ -62,6 +62,9 @@ export function VideoStudioView({
   const { stories, videoProjects, settings, saveVideoProject, markVideoExported, logActivity } = useStudioData();
 
   const approvedStories = stories.filter((s) => s.reviewStatus === 'approved' || s.reviewStatus === 'verified');
+  // Fail safe: assume the zero-cost lock is on until /api/health says otherwise.
+  const [aiOff, setAiOff] = useState(true);
+  useEffect(() => { fetch('/api/health').then((r) => r.json()).then((h) => setAiOff(h?.zeroCostLocked !== false)).catch(() => setAiOff(true)); }, []);
   const [selectedStoryId, setSelectedStoryId] = useState<string>(
     initialStoryId || approvedStories[0]?.id || ''
   );
@@ -645,6 +648,11 @@ export function VideoStudioView({
   return (
     <div className="space-y-8">
       <DraftStatus draft={draft} />
+      {aiOff && (
+        <div role="status" data-testid="vs-ai-off" className="rounded-lg border border-amber-300 bg-amber-50 text-amber-900 dark:bg-amber-950 dark:text-amber-100 dark:border-amber-800 px-4 py-3 text-sm">
+          {t('vs_ai_off')}
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-2xl font-bold text-[#14201B] dark:text-[#F1F5F3]">
@@ -880,7 +888,7 @@ export function VideoStudioView({
 
           <button
             type="button"
-            disabled={generatingScenes || !selectedStory || !isOnline}
+            disabled={aiOff || generatingScenes || !selectedStory || !isOnline}
             onClick={handleGenerateScenes}
             className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#0D5C46] hover:bg-[#094736] text-white text-sm font-medium disabled:opacity-60 cursor-pointer"
           >
@@ -939,7 +947,7 @@ export function VideoStudioView({
 
               <button
                 type="button"
-                disabled={exportingMp4 || scenes.length === 0 || !isOnline}
+                disabled={aiOff || exportingMp4 || scenes.length === 0 || !isOnline}
                 onClick={handleExportMp4}
                 className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#0D5C46] hover:bg-[#094736] text-white text-xs font-medium disabled:opacity-50 cursor-pointer"
               >
@@ -1010,7 +1018,7 @@ export function VideoStudioView({
             </div>
             <button
               type="button"
-              disabled={generatingAudioIdx !== null || !isOnline}
+              disabled={aiOff || generatingAudioIdx !== null || !isOnline}
               onClick={() => void handleGenerateAllTts()}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0D5C46] hover:bg-[#094736] text-white text-xs font-medium disabled:opacity-60 cursor-pointer"
             >
