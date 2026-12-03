@@ -1,3 +1,4 @@
+import { writeFileAtomic } from './atomicFile.ts';
 import { PublicError } from './publicError.ts';
 import { sweepPartFiles } from './partStorage.ts';
 import crypto from 'crypto';
@@ -544,14 +545,13 @@ export class TenantRegistryStore {
     if (this.cachedMediaSecret) return this.cachedMediaSecret;
     if (fs.existsSync(this.secretFile)) {
       const val = fs.readFileSync(this.secretFile, 'utf8').trim();
-      if (val.length >= 32) {
+      if (/^[0-9a-f]{64}$/.test(val)) { // exactly what we generate; a torn or edited file is replaced, never trusted
         this.cachedMediaSecret = val;
         return val;
       }
     }
     const generated = crypto.randomBytes(32).toString('hex');
-    fs.mkdirSync(this.registryDir, { recursive: true });
-    fs.writeFileSync(this.secretFile, generated, { encoding: 'utf8', mode: 0o600 });
+    writeFileAtomic(this.secretFile, generated); // temp file + fsync + rename, mode 0600: a kill leaves no half-written secret
     this.cachedMediaSecret = generated;
     return generated;
   }
