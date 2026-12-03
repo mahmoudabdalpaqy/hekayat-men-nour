@@ -24,3 +24,8 @@ Viewports: phone 360x740 and 390x844 (DPR 3, touch), tablet 768x1024 and 820x118
 | M16 | Drawer scroll lock and header | with the side drawer open, body and html overflow are hidden and the page behind does not scroll; at 360 the header controls do not overlap and there is no stray character | H: drawer overflow read as hidden/hidden at 360 and 412. Header screenshot at 412 inspected, no overlap. Real-finger scroll behind the drawer: NOT RUN (D) |
 
 Evidence rule: each line records the command or steps, the date, the build commit, the result and a screenshot path. A line with no run stays NOT RUN and blocks "Stable".
+
+## Re-run 2026-12-03 19:46 EET on 66b28f1 (includes the new book shelf and summary note)
+- Command: demo server on :3120, `node scripts/mobile-measure.mjs 360` (headless Chrome, mobile emulation, touch, DPR 2).
+- Result at 360 wide, 11 drawer routes (home, library, Quran, story review, story generator, video studio, infographic, video library, publishing, notifications, settings): small touch targets 0 on every route (totals 24 to 46 per page); document scrollWidth 360 = viewport on every route (M1 page-level check: no horizontal page overflow). The 7 lines after "logout" in the raw output are the login page re-measured by the loop, not routes.
+- NOT run in this pass: 412 and 768 widths (a combined run timed out at 120 s; one width per call is needed), per-element right-edge check inside scrollers, admin sub-views, M3, M4, M8, M9, M11, M13. M5, M12, M14 and everything needing a real Android phone or real Windows PC stay Mahmoud's.
