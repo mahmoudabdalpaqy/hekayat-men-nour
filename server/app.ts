@@ -6,6 +6,7 @@ import { checkAudioName, checkBookName, inspectAudioFile, inspectBookFile, Uploa
 import express, { type Express } from 'express';
 import fs from 'fs';
 import multer from 'multer';
+import { partDiskStorage } from './partStorage.ts';
 import path from 'path';
 import { importCommonsImage, searchCommons } from './commons.ts';
 import { extractGroundedTimeline } from './timeline.ts';
@@ -228,7 +229,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   });
 
   const bookUpload = multer({
-    storage: multer.diskStorage({
+    storage: partDiskStorage({
       destination: (req, _file, cb) => {
         try {
           const dirs = registry.getTenantDirs(req.auth!.uid);
@@ -255,7 +256,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   });
 
   const audioUpload = multer({
-    storage: multer.diskStorage({
+    storage: partDiskStorage({
       destination: (req, _file, cb) => {
         try {
           const dirs = registry.getTenantDirs(req.auth!.uid);

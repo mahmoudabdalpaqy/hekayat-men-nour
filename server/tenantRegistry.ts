@@ -1,4 +1,5 @@
 import { PublicError } from './publicError.ts';
+import { sweepPartFiles } from './partStorage.ts';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -503,8 +504,17 @@ export class TenantRegistryStore {
     }
   }
 
+  private sweptTenants = new Set<string>();
+
   getTenantDirs(uid: string): TenantFolderPaths {
-    return ensureTenantDirectories(this.dataDir, uid);
+    const dirs = ensureTenantDirectories(this.dataDir, uid);
+    if (!this.sweptTenants.has(uid)) {
+      // First touch in this process (single instance): remove *.part left by a kill during an upload.
+      this.sweptTenants.add(uid);
+      sweepPartFiles(dirs.books);
+      sweepPartFiles(dirs.audio);
+    }
+    return dirs;
   }
 
   private async withTenantLock<T>(uid: string, fn: () => Promise<T> | T): Promise<T> {

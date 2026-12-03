@@ -1,1 +1,2 @@
 - Gemini zero-cost proof: quota breaker, model allow-list, persistent counter, 6 tests.
+- Uploads write to .part and rename on completion; leftover .part swept at first tenant access.
