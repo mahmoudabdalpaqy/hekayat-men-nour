@@ -7,7 +7,7 @@ Method: I read the mandate sections 7 to 24 and searched the repo for each featu
 - 7.2/7.3 model tiers, model download UI (name, size, delete), Ollama connector: none.
 - 8.1 personal library: no folders, notes, bookmarks, reading history, or book/metadata export. Upload, search and delete exist.
 - 8.2 public library (shared, separate from private, with licence/publisher/year fields): none. Only the 3 read-only starter books.
-- 8.2 public shelf: built (metadata and link only, see STOPPING_POINT.md). 8.3 BookDiscoveryAdapter (legal/open book search, licence state, SSRF-safe fetch): NOT built. /api/commons/search is for images, not books.
+- 8.2 public shelf: built (metadata and link only, see STOPPING_POINT.md). 8.3 BookDiscoveryAdapter: NOT built; design and rules only in docs/BOOK_DISCOVERY_DESIGN.md (no source terms verified). /api/commons/search is for images, not books.
 - 9 reader: page view exists (SourcePageModal, /page/:n). No chapter index panel, in-book search, text selection notes, bookmarks, last-position save. No manual chapter-index correction. Page-range selection for summaries: not found.
 - 10 summaries: generated summaries are deliberately off (measured no-ship). Not built: per-chapter/pages/book/topic modes, six summary levels, the summary record (book id, pages used, method, model, completeness, verification status). Search with cited passages is the only grounded feature.
 - 11 encyclopedia: none.
