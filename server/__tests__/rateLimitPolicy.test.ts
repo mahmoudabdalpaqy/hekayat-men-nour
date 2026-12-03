@@ -89,10 +89,10 @@ describe('V6.3 real app: Firestore down on expensive routes', () => {
       const ready = await (await fetch(`${b}/readyz`)).json() as { warnings?: string[] };
       assert.ok(ready.warnings?.some((w) => w.startsWith('RATE_LIMIT_SHARED_STORE_DEGRADED')));
       assert.equal(((await (await fetch(`${b}/api/health`)).json()) as { status: string }).status, 'degraded');
-      // Per-account ceiling: new IPs each time, same account. 20/min total (10 already used above went through the user limiter too).
+      // Per-account ceiling: new IPs each time, same account. 30/min total (10 already used above went through the user limiter too).
       const more: number[] = [];
-      for (let i = 0; i < 12; i++) more.push((await fetch(`${b}/api/library/search`, { method: 'POST', headers: { Authorization: 'Bearer alice', 'Content-Type': 'application/json', 'X-Forwarded-For': `8.8.8.${i}` }, body: '{}' })).status);
-      assert.ok(more.slice(0, 7).every((c) => c !== 429), 'fresh IPs are served until the account ceiling');
+      for (let i = 0; i < 22; i++) more.push((await fetch(`${b}/api/library/search`, { method: 'POST', headers: { Authorization: 'Bearer alice', 'Content-Type': 'application/json', 'X-Forwarded-For': `8.8.8.${i}` }, body: '{}' })).status);
+      assert.ok(more.slice(0, 20).every((c) => c !== 429), 'fresh IPs are served until the account ceiling (30/min, 10 already used)');
       assert.equal(more[more.length - 1], 429, 'account ceiling reached despite changing IP');
       const bob = await fetch(`${b}/api/library/search`, { method: 'POST', headers: { Authorization: 'Bearer bob', 'Content-Type': 'application/json', 'X-Forwarded-For': '7.7.7.7' }, body: '{}' });
       assert.notEqual(bob.status, 429, 'another account is unaffected');

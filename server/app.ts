@@ -38,6 +38,7 @@ import {
   loadTenantIndexedBooks,
 } from './libraryStore.ts';
 import { migrateLegacyDataToTenants } from './migration.ts';
+import { zeroCostStatus, isZeroCostLocked } from './costPolicy.ts';
 import { createRateLimiter, createSharedRateLimiter, createUserRateLimiter, rateLimitHealth, securityHeaders, stripUrlSecrets } from './rateLimit.ts';
 import {
   computeQuotaPercentages,
@@ -183,7 +184,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   // General API ceiling per client, plus a tighter one on the routes that call Gemini or run ffmpeg.
   app.use('/api', createRateLimiter({ windowMs: 60_000, max: 600 }));
   const heavyLimit = createSharedRateLimiter({ windowMs: 60_000, max: 30, fallbackMax: 10, scope: 'heavy', store: trustedFs });
-  const heavyUserLimit = createUserRateLimiter({ windowMs: 60_000, max: 20 });
+  const heavyUserLimit = createUserRateLimiter({ windowMs: 60_000, max: 30 });
   const HEAVY_ROUTES: Array<string | RegExp> = ['/api/library/search', '/api/stories/generate', '/api/studio/scenes', '/api/studio/tts', '/api/studio/export-mp4', '/api/library/timeline', '/api/commons/search', '/api/commons/import', '/api/library/upload', '/api/studio/upload-audio', '/api/stories/verify', /^\/api\/library\/book\/[^/]+\/summarize$/];
   for (const route of HEAVY_ROUTES) {
     app.use(route, heavyLimit);
@@ -326,6 +327,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
       ok: true,
       status: rateLimitHealth.degraded ? 'degraded' : 'healthy',
       ...(rateLimitHealth.degraded ? { degraded: ['rate_limit_shared_store'] } : {}),
+      zeroCostLocked: isZeroCostLocked(),
     });
   });
 
@@ -1541,6 +1543,9 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
     res.json(summary);
   });
 
+  app.get('/api/admin/zero-cost', security.requireAuth(), security.requireRole('admin'), (_req, res) => {
+    res.json(zeroCostStatus());
+  });
   app.get('/api/admin/plan-templates', security.requireAuth(), security.requireRole('admin'), (_req, res) => {
     res.json({ templates: registry.listPlanTemplates() });
   });

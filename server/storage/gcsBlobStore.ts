@@ -1,3 +1,4 @@
+import { authorizeExternal } from '../costPolicy.ts';
 import crypto from 'node:crypto';
 import { assertSafeKey, assertSafeOwner, sha256, StorageError, type BlobInfo, type BlobStore } from './blobStore.ts';
 
@@ -40,6 +41,7 @@ export class GcsBlobStore implements BlobStore {
   private readonly f: typeof fetch;
   constructor(private readonly o: GcsOptions) {
     if (!o.bucket) throw new StorageError('Bucket not configured.', 'NOT_CONFIGURED');
+    if (!o.baseUrl) authorizeExternal('gcs'); // real Google endpoint only: billable, refused while ZERO_COST_LOCKED
     this.base = o.baseUrl ?? 'https://storage.googleapis.com';
     this.f = o.fetchImpl ?? fetch;
   }

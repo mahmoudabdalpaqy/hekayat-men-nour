@@ -1,4 +1,5 @@
 import { GoogleGenAI, Type } from '@google/genai';
+import { authorizeExternal, externalAllowed } from './costPolicy.ts';
 import { MODELS, MODEL_FALLBACKS } from './models.ts';
 import { enforceVisualPromptPolicy } from './depictionPolicy.ts';
 import { callGroq, groqEnabled, isGroqCompatible } from './groq.ts';
@@ -13,6 +14,7 @@ export function getGeminiClient(): GoogleGenAI {
   if (!apiKey) {
     throw new PublicError('مفتاح Gemini غير مضبوط، فلا يمكن استخدام الذكاء الاصطناعي. أضف GEMINI_API_KEY في ملف .env ثم أعد تشغيل التطبيق.');
   }
+  authorizeExternal('gemini'); // ZERO_COST_LOCKED gate + daily cap: refuses instead of silently calling a billable service
   if (!cachedClient) {
     cachedClient = new GoogleGenAI({
       apiKey,
@@ -170,7 +172,7 @@ export async function synthesizeRagAnswer(
     };
   }
 
-  if (!process.env.GEMINI_API_KEY) {
+  if (!process.env.GEMINI_API_KEY || !externalAllowed('gemini')) {
     const topCitations = chunks
       .slice(0, 3)
       .map((c) => `${c.bookTitle} (${c.author} - صفحة ${c.pdfPageNumber})`)

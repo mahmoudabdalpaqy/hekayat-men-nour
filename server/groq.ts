@@ -1,8 +1,10 @@
 // Groq (OpenAI-compatible API) as a second TEXT provider after Gemini. Never used for audio/images/PDF input.
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 
+import { authorizeExternal, externalAllowed } from './costPolicy.ts';
+
 export function groqEnabled(): boolean {
-  return Boolean(process.env.GROQ_API_KEY?.trim());
+  return Boolean(process.env.GROQ_API_KEY?.trim()) && externalAllowed('groq');
 }
 
 export function groqModels(): string[] {
@@ -54,6 +56,7 @@ export async function callGroq(
 ): Promise<{ text: string; usageMetadata: { totalTokenCount: number }; provider: 'groq'; model: string }> {
   const key = process.env.GROQ_API_KEY?.trim();
   if (!key) throw new Error('GROQ_API_KEY غير مهيأ.');
+  authorizeExternal('groq');
   const wantsJson = params.config?.responseMimeType === 'application/json';
   let lastErr: unknown;
   for (const model of groqModels()) {

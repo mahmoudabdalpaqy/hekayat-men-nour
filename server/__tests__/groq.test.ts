@@ -16,7 +16,7 @@ test('groq: only plain-text requests are routed, schema is passed as instruction
 });
 
 test('groq: callGroq sends bearer key, falls to second model, returns Gemini-shaped result', async () => {
-  process.env.GROQ_API_KEY = 'test-key';
+  process.env.GROQ_API_KEY = 'test-key'; process.env.ZERO_COST_ALLOW_EXTERNAL = 'groq';
   const seen: string[] = [];
   const fake = (async (_u: string, init: any) => {
     const body = JSON.parse(init.body);
@@ -29,5 +29,5 @@ test('groq: callGroq sends bearer key, falls to second model, returns Gemini-sha
   assert.equal(r.text, '{"ok":true}');
   assert.equal(r.usageMetadata.totalTokenCount, 42);
   assert.equal(seen.length, 2);
-  delete process.env.GROQ_API_KEY;
+  delete process.env.GROQ_API_KEY; delete process.env.ZERO_COST_ALLOW_EXTERNAL;
 });

@@ -4,6 +4,7 @@ import path from 'path';
 import { createApiApp } from './server/app.ts';
 import { demoAdminLookup, demoVerifier, isDemoMode } from './server/demoMode.ts';
 import { DATA_DIR } from './server/libraryStore.ts';
+import { isZeroCostLocked } from './server/costPolicy.ts';
 import { acquireInstanceLock, resolvePort } from './server/runtimeConfig.ts';
 import { embedStarterLibrary, ensureStarterLibrary } from './server/starterLibrary.ts';
 
@@ -14,6 +15,7 @@ const app = createApiApp(DEMO ? { verifyToken: demoVerifier(), adminLookup: demo
 if (DEMO) console.warn('DEMO MODE: fake login, local only (127.0.0.1). Not for production.');
 
 async function startServer() {
+  console.log(isZeroCostLocked() ? 'ZERO_COST_LOCKED is ON: external billable services are refused unless the owner lists them in ZERO_COST_ALLOW_EXTERNAL.' : 'WARNING: ZERO_COST_LOCKED=false. Billable external services are no longer blocked by the central policy.');
   const lock = acquireInstanceLock(DATA_DIR, {
     onLost: () => {
       console.error('FATAL: the data-folder lock was taken by another instance. Stopping so two servers never write the same files.');
