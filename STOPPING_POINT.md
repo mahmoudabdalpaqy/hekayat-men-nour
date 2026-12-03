@@ -1,5 +1,5 @@
 # STOPPING POINT
-Last finished: Phase 1 baseline (working copy, BASELINE_INVENTORY.md, baseline runs).
-First remaining: Phase 2 (storage + data protection): read libraryStore/tenantRegistry/gcsBlobStore/STORAGE_DESIGN.md, then 6.1 lock, 6.2 quotas, 6.3 rate-limit, then ZERO_COST_LOCKED.
-Open: fix the 2 failing hosting tests properly; triage npm audit; recreate .env.example.
-Env needed in a fresh shell: Node 24 at ~/node24/bin, JDK 21 at ~/jdk21 (JAVA_HOME) for test:rules.
+Last finished: Phase 1 (baseline, 2 failing tests fixed, V6.2 patch applied, websocket-driver bumped). Head: see `git log`. 170/170 tests, typecheck+lint clean, rules 86/86 at baseline (not re-run after V6.2).
+First remaining: Phase 2 storage audit: read server/libraryStore.ts, server/storage/*, server/tenantRegistry.ts, docs/STORAGE_DESIGN.md; write docs/STORAGE_AUDIT.md BEFORE changing code. Then 6.1 lock (must refuse, not warn), 6.2 quotas atomic, 6.3 rate-limit fallback policy, ZERO_COST_LOCKED.
+Env in a fresh shell: PATH=$HOME/node24/bin:$HOME/jdk21/bin:$PATH JAVA_HOME=$HOME/jdk21 (JDK 21 only for test:rules).
+Backup zips go to /downloads and to main at each phase gate. Never push/deploy.
