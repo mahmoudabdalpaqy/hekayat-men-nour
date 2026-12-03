@@ -10,3 +10,4 @@ Env: workspace PATH=/usr/bin:/bin:$HOME/node24/bin first (ffmpeg 4.4.2); JDK21 f
 - Local AI: embeddings measured (docs/LOCAL_AI_MEASUREMENT.md). whisper, Arabic OCR, local LLM NOT measured. Next: Arabic OCR with ara traineddata if obtainable free, library OCR path, summaries with citations (needs a local LLM decision).
 - 3B passes a smoke test, 1.5B fails; licence of 3B unverified; need larger honesty check. Arabic OCR works on clean synthetic only. Docs: LOCAL_LLM_MEASUREMENT.md. Not wired into app.
 - DECISION: no generated summaries (3B invented a claim). Ship cited-passage search only. Docs updated.
+- Clear-all-data restore verified in real Chrome; banner wording bug fixed. Next: cited-passage search real-browser check; library upload to drafts.

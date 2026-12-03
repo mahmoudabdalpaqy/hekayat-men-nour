@@ -56,3 +56,8 @@ scripts/mobile-checkbox-tap.mjs: a real touch at the far edge of the label row (
 Before the fix: both tabs said "saved on device and server" while their texts differed. The last save overwrote the head; the other tab's text lived only in the 5-version ring, unpinned, with no notice. Defect found by this test.
 After the fix (expectRev check inside the saveLocal transaction): the tab that saves second pins the other tab's different user edit and says so ("عُدّلت هذه المسودة في تبويب آخر..."). After 8 interleaved rounds the last text of both tabs is visible (textarea or pinned panel); a reload shows both.
 Limit: the tab that is NOT saving is not told live (no BroadcastChannel); it learns on its next save or reload. Only user edits (origin local) are pinned, not sync writes.
+
+## Clear-all-data restore through the UI (real Chrome, scripts/draft-clear-data-browser.mjs)
+Typed a draft, waited for "saved on device and server", cleared the site's IndexedDB, local storage, cache and service workers (Storage.clearDataForOrigin; indexedDB.databases() was empty afterwards), reloaded, signed in (demo account). Result: the text came back exactly from the server (string equal: true).
+Defect found in the same run: the banner said "النسختان ... متطابقتان" (both copies identical) although the device copy had just been wiped. Cause: the local variable was reassigned after the restore, so the wording looked at the restored copy. Fixed (uses what existed before); banner now says "من الخادم (لا توجد نسخة على هذا الجهاز)".
+Not tested: a real browser's own "clear data" menu on a phone, and signing in with a real account after a clear (the demo account is used).
