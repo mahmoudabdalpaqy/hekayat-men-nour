@@ -1,4 +1,6 @@
 import { publicMessage } from './publicError.ts';
+import { isDemoMode } from './demoMode.ts';
+import { buildDemoStory } from './demoStory.ts';
 import { checkAudioName, checkBookName, inspectAudioFile, inspectBookFile, UploadRejected } from './uploadInspect.ts';
 import express, { type Express } from 'express';
 import fs from 'fs';
@@ -1070,12 +1072,16 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
         dataDir,
       });
 
-      const result = await generateGroundedStory(
-        prompt.trim(),
-        category || 'قصص الصحابة',
-        Math.max(30, Math.min(600, Number(targetDurationSec) || 180)),
-        matches
-      );
+      // Demo mode without a key only: real passages with real citations, no AI call. With a key, the real path runs.
+      const demoStory = isDemoMode() && !process.env.GEMINI_API_KEY ? buildDemoStory(prompt.trim(), matches) : null;
+      const result =
+        demoStory ??
+        (await generateGroundedStory(
+          prompt.trim(),
+          category || 'قصص الصحابة',
+          Math.max(30, Math.min(600, Number(targetDurationSec) || 180)),
+          matches
+        ));
 
       await registry.commitQuotaReservation(reservation);
       registry.recordOperationalEvent({

@@ -28,7 +28,7 @@ describe('P1 error messages: internals never reach the client', () => {
     assert.equal(publicMessage(new Error('ENOENT /srv/app/data/secret.json at Object.<anonymous> (/srv/app/x.ts:1:1)'), 'عام'), 'عام');
     assert.equal(publicMessage('string', 'عام'), 'عام');
   });
-  it('a real failing route (no Gemini key on the server) answers 500 with a generic message, no key name, no stack', async () => {
+  it('a real failing route (no Gemini key on the server) answers 500 with the clear user-facing missing-key message, no stack, no path', async () => {
     const saved = process.env.GEMINI_API_KEY;
     delete process.env.GEMINI_API_KEY;
     const { s, b } = await appOn(false);
@@ -40,7 +40,8 @@ describe('P1 error messages: internals never reach the client', () => {
       const r = await fetch(`${b}/api/studio/scenes`, { method: 'POST', headers: { Authorization: 'Bearer alice', 'Content-Type': 'application/json' }, body: JSON.stringify({ storyText: 'قصة قصيرة للاختبار عن الصبر والأمانة' }) });
       const text = await r.text();
       assert.ok(r.status >= 500, `status ${r.status}: ${text}`);
-      assert.doesNotMatch(text, /GEMINI|API_KEY|\bat \w|\.ts:|node_modules|\/tmp\//);
+      assert.match(text, /مفتاح Gemini غير مضبوط/);
+      assert.doesNotMatch(text, /\bat \w|\.ts:|node_modules|\/tmp\//);
       assert.ok(logged.join('\n').includes('GEMINI_API_KEY'), 'details stay in the server log');
     } finally { console.error = orig; s.close(); if (saved !== undefined) process.env.GEMINI_API_KEY = saved; }
   });

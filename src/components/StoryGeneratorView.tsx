@@ -16,6 +16,7 @@ interface GeneratedStoryResult {
   references: StoryReferenceItem[];
   insufficientSources: boolean;
   warningMessage: string;
+  demo?: boolean;
   usage?: { tokensUsed: number; estimatedCostUsd: number };
 }
 
@@ -23,6 +24,9 @@ interface StoryGeneratorViewProps {
   onOpenPage: (bookId: string, pageNum: number) => void;
   onSavedToVerify: (storyId: string) => void;
 }
+
+// Set only by `vite build --mode demo` (Start-Demo.bat). The normal build is never in this mode.
+const IS_DEMO_BUILD = import.meta.env.MODE === 'demo';
 
 export function StoryGeneratorView({ onOpenPage, onSavedToVerify }: StoryGeneratorViewProps) {
   const { t } = useI18n();
@@ -32,7 +36,9 @@ export function StoryGeneratorView({ onOpenPage, onSavedToVerify }: StoryGenerat
   const starterCount = useStarterBookCount();
 
   const [prompt, setPrompt] = useState(
-    'اكتب لي قصة إسلامية عن عدل عمر بن الخطاب رضي الله عنه، مدتها مناسبة لفيديو مدته 3 دقائق'
+    IS_DEMO_BUILD
+      ? 'إسلام عمر بن الخطاب'
+      : 'اكتب لي قصة إسلامية عن عدل عمر بن الخطاب رضي الله عنه، مدتها مناسبة لفيديو مدته 3 دقائق'
   );
   const [category, setCategory] = useState<StoryCategory>('قصص الصحابة');
   const [targetDurationSec, setTargetDurationSec] = useState(180);
@@ -122,10 +128,19 @@ export function StoryGeneratorView({ onOpenPage, onSavedToVerify }: StoryGenerat
     <div className="space-y-8">
       <div>
         <h2 className="text-2xl font-bold text-[#14201B] dark:text-[#F1F5F3]">{t('sg_title')}</h2>
+        {!IS_DEMO_BUILD && (
         <p className="text-sm text-[#4F5E57] dark:text-[#A3B4AD]">
           {t('sg_intro_a')} ({t('lib_total_count',{n: books.length, m: starterCount})}){t('sg_intro_b')}
         </p>
+        )}
       </div>
+
+      {IS_DEMO_BUILD && (
+        <div className="p-4 rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900 text-xs space-y-1">
+          <p className="font-bold text-amber-900 dark:text-amber-200">{t('sg_demo_title')}</p>
+          <p className="text-[#4F5E57] dark:text-[#CBD5D0] leading-relaxed">{t('sg_demo_before')}</p>
+        </div>
+      )}
 
       <form
         onSubmit={handleGenerate}
@@ -208,6 +223,12 @@ export function StoryGeneratorView({ onOpenPage, onSavedToVerify }: StoryGenerat
                 <p className="font-bold text-amber-900 dark:text-amber-200">{t('sg_warn')}</p>
                 <p className="text-[#4F5E57] dark:text-[#CBD5D0] leading-relaxed">{result.warningMessage}</p>
               </div>
+            </div>
+          )}
+
+          {result.demo && (
+            <div className="p-4 rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900 text-xs">
+              <p className="font-bold text-amber-900 dark:text-amber-200">{t('sg_demo_result')}</p>
             </div>
           )}
 

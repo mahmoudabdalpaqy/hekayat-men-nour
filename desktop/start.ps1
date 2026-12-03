@@ -1,4 +1,4 @@
-param([switch]$Demo)
+﻿param([switch]$Demo)
 # Hekayat Men Nour: one-click start for Windows. Everything stays on this PC. Free tools only.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -51,13 +51,40 @@ if (-not (Test-Path (Join-Path $root 'node_modules\.hekayat-ok'))) {
   New-Item -ItemType File -Force -Path (Join-Path $root 'node_modules\.hekayat-ok') | Out-Null
 }
 
+# 3b) Build the UI if this copy has no prebuilt one (fresh git clone). First run only, takes a few minutes.
+$uiIndex = if ($Demo) { 'dist-demo\index.html' } else { 'dist\index.html' }
+if (-not (Test-Path (Join-Path $root $uiIndex))) {
+  Say 'First run: building the app screens (a few minutes)...'
+  & (Join-Path $nodeDir 'npm.cmd') ci --no-audit --no-fund
+  if ($LASTEXITCODE -ne 0) { throw 'npm install failed. Check the internet and run again.' }
+  & (Join-Path $nodeDir 'npm.cmd') run $(if ($Demo) { 'build:demo' } else { 'build' })
+  if ($LASTEXITCODE -ne 0) { throw 'Building the app screens failed.' }
+}
+
+# Arabic dialogs (a Windows window, so Arabic shows correctly). Falls back to the console in English if that fails.
+function Ask-Gemini-Key {
+  try {
+    Add-Type -AssemblyName Microsoft.VisualBasic
+    Add-Type -AssemblyName System.Windows.Forms
+    $msg = "الصق مفتاح Gemini هنا (من aistudio.google.com ثم Get API key). المفتاح يتحفظ على جهازك فقط. من غير المفتاح كتابة القصص بالذكاء الاصطناعي لن تعمل."
+    $k = [Microsoft.VisualBasic.Interaction]::InputBox($msg, 'حكايات من نور', '')
+    if (-not $k.Trim()) {
+      [void][System.Windows.Forms.MessageBox]::Show("لم تدخل مفتاح Gemini. التطبيق هيفتح، لكن إنشاء القصص بالذكاء الاصطناعي مش هيشتغل. هنسألك تاني في المرة الجاية.", 'حكايات من نور', 'OK', 'Warning')
+    }
+    return $k.Trim()
+  } catch {
+    $k = Read-Host 'Paste your Gemini API key (from aistudio.google.com) and press Enter. Without it AI story writing will NOT work'
+    return $k.Trim()
+  }
+}
+
 # 4) Local settings (.env stays on this PC only; never share it)
 $envFile = Join-Path $root '.env'
 if ($Demo) { $env:DEMO_MODE='1'; $env:NODE_ENV='development'; $env:EMBEDDING_PROVIDER='none'; $env:HOST='127.0.0.1'; $env:PORT='3100'; $port=3100 }
 elseif (-not (Test-Path $envFile)) {
   Say ''
   Say 'One-time setup. The values you type are saved only in the file .env on this PC.'
-  $key = Read-Host 'Paste your Gemini API key (from aistudio.google.com) and press Enter'
+  $key = Ask-Gemini-Key
   $sa = Read-Host 'Path to the Firebase service-account .json file (press Enter to skip; story approval will not work without it)'
   $bytes = New-Object byte[] 32
   [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
@@ -72,6 +99,15 @@ elseif (-not (Test-Path $envFile)) {
   )
   if ($sa -and (Test-Path $sa.Trim('"'))) { $lines += "GOOGLE_APPLICATION_CREDENTIALS=$($sa.Trim('"'))" }
   [IO.File]::WriteAllLines($envFile, $lines)
+  $justCreated = $true
+}
+
+if (-not $Demo -and -not $justCreated -and (Test-Path $envFile)) {
+  $cur = Get-Content $envFile
+  if (-not ($cur | Where-Object { $_ -match '^GEMINI_API_KEY=\S' })) {
+    $k2 = Ask-Gemini-Key
+    if ($k2) { $cur = @($cur | Where-Object { $_ -notmatch '^GEMINI_API_KEY=' }) + "GEMINI_API_KEY=$k2"; [IO.File]::WriteAllLines($envFile, $cur) }
+  }
 }
 
 # 5) Desktop shortcut (once)

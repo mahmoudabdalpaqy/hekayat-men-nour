@@ -2,6 +2,7 @@ import { GoogleGenAI, Type } from '@google/genai';
 import { MODELS, MODEL_FALLBACKS } from './models.ts';
 import { enforceVisualPromptPolicy } from './depictionPolicy.ts';
 import { callGroq, groqEnabled, isGroqCompatible } from './groq.ts';
+import { PublicError } from './publicError.ts';
 import type { BookChunk } from './libraryStore.ts';
 import { normalizeArabic } from './libraryStore.ts';
 
@@ -10,7 +11,7 @@ let cachedClient: GoogleGenAI | null = null;
 export function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    throw new Error('مفتاح GEMINI_API_KEY غير مهيأ على الخادم.');
+    throw new PublicError('مفتاح Gemini غير مضبوط، فلا يمكن استخدام الذكاء الاصطناعي. أضف GEMINI_API_KEY في ملف .env ثم أعد تشغيل التطبيق.');
   }
   if (!cachedClient) {
     cachedClient = new GoogleGenAI({
