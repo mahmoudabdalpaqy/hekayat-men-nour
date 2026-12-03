@@ -871,41 +871,41 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   /** Owner view: the reviewer's reasons are shown; who reported is not. */
   const ownerView = (r: ShareRecord) => ({ id: r.id, storyId: r.storyId, state: r.state, title: r.snapshot.title, verification: r.snapshot.verification, history: r.history.map((h) => ({ at: h.at, from: h.from, to: h.to, by: h.actorRole, reason: h.reason })), openReports: r.reports.filter((p) => p.status === 'open').length, updatedAt: r.updatedAt });
   const reviewView = (r: ShareRecord) => ({ ...ownerView(r), ownerUid: r.ownerUid, snapshot: r.snapshot, ownerConfirmedRights: r.ownerConfirmedRights, copyrightChecked: r.copyrightChecked, reports: r.reports });
-  const ownStorySnapshot = async (uid: string, storyId: unknown) => {
-    if (typeof storyId !== 'string' || !isValidSafeId(storyId)) throw new ShareError('Story id is not valid.', 400, 'BAD_INPUT');
-    const own = registry.getStoryOwner(storyId);
-    if (!own || own.ownerId !== uid) throw new ShareError('Story not found.', 404, 'NOT_FOUND');
-    const doc = await trustedFs.getDoc(`stories/${storyId}`);
-    if (!doc) throw new ShareError('Story not found.', 404, 'NOT_FOUND');
-    const refs = Array.isArray(doc.references) ? (doc.references as Array<Record<string, unknown>>).map((x) => ({ bookTitle: String(x.bookTitle ?? ''), author: String(x.author ?? ''), ...(typeof x.volume === 'number' ? { volume: x.volume } : {}) })) : [];
-    return { title: String(doc.title ?? ''), text: String(doc.revisedText || doc.originalText || ''), references: refs, verification: String(doc.reviewStatus ?? 'draft') };
+  /**
+   * The owner sends the text they want to share. The server does NOT read the story from Firestore: in the local demo the stories
+   * live in the browser, and either way the text is the owner's own. Because the server cannot vouch for it, the share is always
+   * labelled "unverified"; the reviewer reads the text and decides.
+   */
+  const sharedText = (body: Record<string, unknown>) => {
+    const refs = Array.isArray(body.references) ? (body.references as Array<Record<string, unknown>>).slice(0, 50).map((x) => ({ bookTitle: String(x?.bookTitle ?? '').slice(0, 300), author: String(x?.author ?? '').slice(0, 300), ...(typeof x?.volume === 'number' ? { volume: x.volume } : {}) })) : [];
+    if (typeof body.title !== 'string' || typeof body.text !== 'string') throw new ShareError('title and text are required.', 400, 'BAD_INPUT');
+    return { title: body.title, text: body.text, references: refs, verification: 'unverified' };
   };
   const shareId = (req: express.Request) => String(req.params.id);
   app.get('/api/sharing/mine', security.requireAuth(), (req, res) => { res.json({ shares: sharing.listForOwner(req.auth!.uid).map(ownerView) }); });
   app.post('/api/sharing', security.requireAuth(), async (req, res) => {
-    try { const snap = await ownStorySnapshot(req.auth!.uid, rd(req).storyId); res.status(201).json(ownerView(await sharing.create(req.auth!.uid, String(rd(req).storyId), snap))); } catch (e) { shareFail(res, e); }
+    try { const sid = rd(req).storyId; if (typeof sid !== 'string' || !isValidSafeId(sid)) throw new ShareError('Story id is not valid.', 400, 'BAD_INPUT'); res.status(201).json(ownerView(await sharing.create(req.auth!.uid, sid, sharedText(rd(req))))); } catch (e) { shareFail(res, e); }
   });
   app.post('/api/sharing/:id/request-review', security.requireAuth(), async (req, res) => {
-    try { const cur = sharing.getForOwner(req.auth!.uid, shareId(req)); const snap = await ownStorySnapshot(req.auth!.uid, cur.storyId); res.json(ownerView(await sharing.requestReview(req.auth!.uid, shareId(req), { consent: rd(req).consent, ownsRights: rd(req).ownsRights }, snap))); } catch (e) { shareFail(res, e); }
+    try { res.json(ownerView(await sharing.requestReview(req.auth!.uid, shareId(req), { consent: rd(req).consent, ownsRights: rd(req).ownsRights }, sharedText(rd(req))))); } catch (e) { shareFail(res, e); }
   });
   app.post('/api/sharing/:id/publish', security.requireAuth(), async (req, res) => { try { res.json(ownerView(await sharing.publish(req.auth!.uid, shareId(req), rd(req).consent))); } catch (e) { shareFail(res, e); } });
   app.post('/api/sharing/:id/withdraw', security.requireAuth(), async (req, res) => { try { res.json(ownerView(await sharing.withdraw(req.auth!.uid, shareId(req), rd(req).reason))); } catch (e) { shareFail(res, e); } });
   // What other signed-in users can read: published story text and its references only, no owner identity, nothing from any library.
   app.get('/api/shared/stories', security.requireAuth(), (_req, res) => { res.json({ stories: sharing.listPublished() }); });
   app.post('/api/shared/stories/:id/report', security.requireAuth(), async (req, res) => { try { res.status(201).json(await sharing.report(req.auth!.uid, shareId(req), rd(req).reason)); } catch (e) { shareFail(res, e); } });
-  const reviewers = [security.requireAuth(), security.requireRole('admin', 'reviewer')] as const;
-  app.get('/api/admin/sharing', ...reviewers, (req, res) => {
+  app.get('/api/admin/sharing', security.requireAuth(), security.requireRole('admin'), (req, res) => {
     const st = typeof req.query.state === 'string' ? req.query.state : undefined;
     if (st && !SHARE_STATES.includes(st as ShareState)) { res.status(400).json({ error: 'حالة غير معروفة.', code: 'BAD_INPUT' }); return; }
     res.json({ shares: sharing.listForReview(st as ShareState | undefined).map(reviewView) });
   });
-  app.post('/api/admin/sharing/:id/decision', ...reviewers, async (req, res) => {
-    try { res.json(reviewView(await sharing.decide(req.auth!.uid, req.auth!.role === 'admin' ? 'admin' : 'reviewer', shareId(req), { decision: rd(req).decision, reason: rd(req).reason, copyrightChecked: rd(req).copyrightChecked }))); } catch (e) { shareFail(res, e); }
+  app.post('/api/admin/sharing/:id/decision', security.requireAuth(), security.requireRole('admin'), async (req, res) => {
+    try { res.json(reviewView(await sharing.decide(req.auth!.uid, 'admin', shareId(req), { decision: rd(req).decision, reason: rd(req).reason, copyrightChecked: rd(req).copyrightChecked }))); } catch (e) { shareFail(res, e); }
   });
-  app.post('/api/admin/sharing/:id/takedown', ...reviewers, async (req, res) => {
-    try { res.json(reviewView(await sharing.takedown(req.auth!.uid, req.auth!.role === 'admin' ? 'admin' : 'reviewer', shareId(req), rd(req).reason))); } catch (e) { shareFail(res, e); }
+  app.post('/api/admin/sharing/:id/takedown', security.requireAuth(), security.requireRole('admin'), async (req, res) => {
+    try { res.json(reviewView(await sharing.takedown(req.auth!.uid, 'admin', shareId(req), rd(req).reason))); } catch (e) { shareFail(res, e); }
   });
-  app.post('/api/admin/sharing/:id/reports/:rid/dismiss', ...reviewers, async (req, res) => { try { await sharing.dismissReport(shareId(req), String(req.params.rid)); res.json({ ok: true }); } catch (e) { shareFail(res, e); } });
+  app.post('/api/admin/sharing/:id/reports/:rid/dismiss', security.requireAuth(), security.requireRole('admin'), async (req, res) => { try { await sharing.dismissReport(shareId(req), String(req.params.rid)); res.json({ ok: true }); } catch (e) { shareFail(res, e); } });
 
   // Grounded summary of one of the caller's own indexed books (page-cited, tenant-isolated)
   app.post('/api/library/book/:bookId/summarize', security.requireAuth(), async (req, res) => {

@@ -6,6 +6,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useStudioData } from '../contexts/StudioDataContext';
 import type { PublishPost } from '../types/studio';
 import { AuthorizedVideo } from './AuthorizedMedia';
+import { SharingPanel } from './SharingPanel';
 
 interface PublishingViewProps {
   prefillStoryId: string | null;
@@ -443,6 +444,7 @@ export function PublishingView({
           </div>
         )}
       </section>
+      <SharingPanel />
     </div>
   );
 }

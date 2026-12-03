@@ -10,6 +10,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useStudioData, type AdminPlatformContentSnapshot } from '../../contexts/StudioDataContext';
+import { AdminSharingPanel } from '../SharingPanel';
 import type { StoryRecord } from '../../types/studio';
 
 export function AdminContentView() {
@@ -124,6 +125,7 @@ export function AdminContentView() {
 
   return (
     <div className="space-y-6">
+      <AdminSharingPanel />
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-2xl font-bold text-[#14201B] dark:text-[#F1F5F3]">مراقبة وإدارة محتوى المنصة</h2>

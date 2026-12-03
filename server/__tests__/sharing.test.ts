@@ -20,15 +20,15 @@ async function setup() {
   const call = async (uid: string, method: string, url: string, body?: unknown) => { const r = await fetch(base + url, { method, headers: { Authorization: `Bearer ${uid}`, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }); const t = await r.text(); let j: any = null; try { j = JSON.parse(t); } catch { /* none */ } return { status: r.status, j, t }; };
   for (const uid of ['alice', 'bob', 'boss']) {
     registry.resolveOrCreateTenant({ uid, email: `${uid}@example.test`, emailVerified: true, displayName: uid });
-    registry.registerStoryOwner({ storyId: `${uid}-story`, ownerId: uid, reviewStatus: 'draft' });
-    await fsdb.setDoc(`stories/${uid}-story`, { ownerId: uid, title: `قصة ${uid}`, originalText: `أصل ${uid}`, revisedText: `نص ${uid}`, reviewStatus: 'draft', references: [{ bookTitle: 'كتاب', author: 'مؤلف', volume: 1 }], secretField: 'must-not-leak' });
   }
   return { tmp, fsdb, call, close: () => server.close() };
 }
-const REQ = { consent: true, ownsRights: true };
+const body = (uid: string, extra: Record<string, unknown> = {}) => ({ storyId: `${uid}-story`, title: `قصة ${uid}`, text: `نص ${uid}`, references: [{ bookTitle: 'كتاب', author: 'مؤلف', volume: 1 }], secretField: 'must-not-leak', ...extra });
+const REQ_OF = (uid: string, extra: Record<string, unknown> = {}) => ({ ...body(uid, extra), consent: true, ownsRights: true });
+const REQ = REQ_OF('alice');
 
 async function toPending(t: Awaited<ReturnType<typeof setup>>) {
-  const c = await t.call('alice', 'POST', '/api/sharing', { storyId: 'alice-story' });
+  const c = await t.call('alice', 'POST', '/api/sharing', body('alice'));
   assert.equal(c.status, 201); assert.equal(c.j.state, 'draft');
   const r = await t.call('alice', 'POST', `/api/sharing/${c.j.id}/request-review`, REQ);
   assert.equal(r.status, 200); assert.equal(r.j.state, 'pending_review');
@@ -51,7 +51,7 @@ describe('sharing workflow', () => {
       const feed = await t.call('bob', 'GET', '/api/shared/stories');
       assert.equal(feed.j.stories.length, 1);
       assert.equal(feed.j.stories[0].text, 'نص alice');
-      assert.doesNotMatch(feed.t, /alice@|"ownerUid"|must-not-leak|alice-story/, 'no owner identity, no other story fields');
+      assert.doesNotMatch(feed.t, /alice@|"ownerUid"|must-not-leak|alice-story/, 'no owner identity, no extra fields from the request');
       const w = await t.call('alice', 'POST', `/api/sharing/${id}/withdraw`, { reason: 'changed my mind' });
       assert.equal(w.j.state, 'withdrawn');
       assert.equal((await t.call('bob', 'GET', '/api/shared/stories')).j.stories.length, 0);
@@ -63,9 +63,9 @@ describe('sharing workflow', () => {
   it('review needs consent and rights confirmation; reject needs a reason and the owner sees it; correction goes back to draft', async () => {
     const t = await setup();
     try {
-      const c = (await t.call('alice', 'POST', '/api/sharing', { storyId: 'alice-story' })).j;
-      assert.equal((await t.call('alice', 'POST', `/api/sharing/${c.id}/request-review`, { consent: true })).status, 400);
-      assert.equal((await t.call('alice', 'POST', `/api/sharing/${c.id}/request-review`, { ownsRights: true })).status, 400);
+      const c = (await t.call('alice', 'POST', '/api/sharing', body('alice'))).j;
+      assert.equal((await t.call('alice', 'POST', `/api/sharing/${c.id}/request-review`, { ...body('alice'), consent: true })).status, 400);
+      assert.equal((await t.call('alice', 'POST', `/api/sharing/${c.id}/request-review`, { ...body('alice'), ownsRights: true })).status, 400);
       assert.equal((await t.call('alice', 'POST', `/api/sharing/${c.id}/request-review`, REQ)).status, 200);
       assert.equal((await t.call('boss', 'POST', `/api/admin/sharing/${c.id}/decision`, { decision: 'request_correction' })).status, 400, 'a reason is required');
       const corr = await t.call('boss', 'POST', `/api/admin/sharing/${c.id}/decision`, { decision: 'request_correction', reason: 'أضف مصدر الحديث' });
@@ -76,28 +76,31 @@ describe('sharing workflow', () => {
       const mine = (await t.call('alice', 'GET', '/api/sharing/mine')).j.shares[0];
       assert.equal(mine.history.at(-1).reason, 'حقوق غير واضحة');
       // after a rejection the owner can start a fresh share of the same story
-      assert.equal((await t.call('alice', 'POST', '/api/sharing', { storyId: 'alice-story' })).status, 201);
+      assert.equal((await t.call('alice', 'POST', '/api/sharing', body('alice'))).status, 201);
     } finally { t.close(); }
   });
 
-  it('snapshot: editing the story after the request does not change what is reviewed, and a second active share is refused', async () => {
+  it('review sees the text sent with the request (not the draft text), a second active share is refused, bad bodies are refused', async () => {
     const t = await setup();
     try {
-      const c = (await t.call('alice', 'POST', '/api/sharing', { storyId: 'alice-story' })).j;
-      assert.equal((await t.call('alice', 'POST', '/api/sharing', { storyId: 'alice-story' })).status, 409);
-      await t.call('alice', 'POST', `/api/sharing/${c.id}/request-review`, REQ);
-      await t.fsdb.setDoc('stories/alice-story', { ownerId: 'alice', title: 'جديد', revisedText: 'نص مختلف تماما', reviewStatus: 'draft' });
+      const c = (await t.call('alice', 'POST', '/api/sharing', body('alice'))).j;
+      assert.equal((await t.call('alice', 'POST', '/api/sharing', body('alice'))).status, 409);
+      assert.equal((await t.call('alice', 'POST', `/api/sharing/${c.id}/request-review`, { consent: true, ownsRights: true })).status, 400, 'text is required');
+      await t.call('alice', 'POST', `/api/sharing/${c.id}/request-review`, REQ_OF('alice', { text: 'النص النهائي' }));
       const r = (await t.call('boss', 'GET', '/api/admin/sharing?state=pending_review')).j.shares[0];
-      assert.equal(r.snapshot.text, 'نص alice');
+      assert.equal(r.snapshot.text, 'النص النهائي');
+      assert.equal(r.snapshot.verification, 'unverified', 'the server cannot vouch for the text, so it says so');
+      assert.equal((await t.call('alice', 'POST', '/api/sharing', { ...body('alice', { storyId: '../x' }) })).status, 400);
+      assert.equal((await t.call('alice', 'POST', '/api/sharing', { storyId: 'a', title: 'x' })).status, 400);
     } finally { t.close(); }
   });
 
   it('people cannot act on each other\'s stories or shares; ordinary users cannot review', async () => {
     const t = await setup();
     try {
-      assert.equal((await t.call('bob', 'POST', '/api/sharing', { storyId: 'alice-story' })).status, 404);
-      const id = await toPending(t);
+            const id = await toPending(t);
       assert.equal((await t.call('bob', 'POST', `/api/sharing/${id}/withdraw`, {})).status, 404);
+      assert.equal((await t.call('bob', 'POST', `/api/sharing/${id}/request-review`, REQ_OF('bob'))).status, 404);
       assert.equal((await t.call('bob', 'POST', `/api/admin/sharing/${id}/decision`, { decision: 'approve', copyrightChecked: true })).status, 403);
       assert.equal((await t.call('bob', 'GET', '/api/admin/sharing')).status, 403);
       assert.equal((await t.call('bob', 'GET', '/api/sharing/mine')).j.shares.length, 0);
