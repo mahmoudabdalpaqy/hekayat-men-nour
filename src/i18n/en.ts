@@ -141,6 +141,7 @@ export const en: Record<keyof typeof ar, string> = {
   lib_semantic: 'Semantic search',
   lib_ai_summary: 'AI summary (based only on the texts below)',
   lib_matches_only: 'Matching passages (a list of sources, not written by AI)',
+  lib_matched_heading: 'Matching heading in the book',
   unverified: 'Not verified',
   lib_open_page: 'Open the original page',
   lib_index: 'Uploaded books index',

@@ -34,6 +34,8 @@ export interface BookChunk {
   embedding: number[];
   /** Short title-like lines that sit inside this chunk (txt/docx only), normalised. Used to rank chapter titles. */
   headings?: string[];
+  /** The same lines as written in the book (display form, parallel to `headings`). */
+  headingTexts?: string[];
 }
 
 export interface BookIndexFile {
@@ -103,29 +105,61 @@ function detectPrintedPageFromText(pageText: string): string | null {
   return null;
 }
 
-export const INDEX_VERSION = 2;
+export const INDEX_VERSION = 3;
 
 /** A line that could be a chapter title: 2 to 7 words, at most 45 chars, no digits or poetry/markup marks. Wrapped line fragments also match, so the ranking only trusts a heading the query covers (see headingBoost). */
-export function headingCandidates(pageText: string): string[] {
-  const out: string[] = [];
+export function headingCandidates(pageText: string): Array<{ norm: string; text: string }> {
+  const out: Array<{ norm: string; text: string }> = [];
   for (const raw of pageText.split('\n')) {
     const line = raw.trim();
     if (line.length < 4 || line.length > 45 || /[\d%@$#:]/.test(line)) continue;
     const words = line.split(/\s+/).length;
     if (words < 2 || words > 7) continue;
-    out.push(normalizeArabic(line));
+    out.push({ norm: normalizeArabic(line), text: line });
   }
   return out;
 }
 
 /** +0.5 when the query phrase makes up at least half of a short title-like line in the chunk. Returns the matched heading. */
-export function headingBoost(normalizedQuery: string, headings: string[] | undefined): { boost: number; heading: string | null } {
+export function headingBoost(normalizedQuery: string, headings: string[] | undefined, headingTexts?: string[]): { boost: number; heading: string | null } {
   const q = normalizedQuery.trim();
   if (!headings || q.length < 4) return { boost: 0, heading: null };
-  for (const h of headings) {
-    if (h.includes(q) && q.length / h.length >= 0.5) return { boost: 0.5, heading: h };
+  for (let i = 0; i < headings.length; i++) {
+    const h = headings[i];
+    if (h.includes(q) && q.length / h.length >= 0.5) return { boost: 0.5, heading: headingTexts?.[i] ?? h };
   }
   return { boost: 0, heading: null };
+}
+
+/** Groups paragraphs into blocks of about maxChars, KEEPING the line breaks (so headings stay on their own line). An over-long paragraph is cut by splitIntoChunks. */
+export function groupParagraphs(raw: string, maxChars: number): string[] {
+  const blocks: string[] = [];
+  let cur = '';
+  for (const para of raw.split(/\n+/).map((x) => x.trim()).filter(Boolean)) {
+    const pieces = para.length > maxChars ? splitIntoChunks(para, maxChars) : [para];
+    for (const piece of pieces) {
+      if (cur && cur.length + piece.length + 1 > maxChars) { blocks.push(cur); cur = ''; }
+      cur = cur ? `${cur}\n${piece}` : piece;
+    }
+  }
+  if (cur) blocks.push(cur);
+  return blocks;
+}
+
+/** Rebuilds text lines from pdf.js items: a new line when the y position moves or the item ends a line. */
+export function pdfItemsToLines(items: Array<{ str?: string; hasEOL?: boolean; transform?: number[] }>): string {
+  const lines: string[] = [];
+  let cur: string[] = [];
+  let lastY: number | null = null;
+  for (const it of items) {
+    const y = it.transform?.[5] ?? null;
+    if (cur.length > 0 && lastY !== null && y !== null && Math.abs(y - lastY) > 2) { lines.push(cur.join(' ')); cur = []; }
+    if (it.str) cur.push(it.str);
+    if (y !== null) lastY = y;
+    if (it.hasEOL && cur.length > 0) { lines.push(cur.join(' ')); cur = []; }
+  }
+  if (cur.length > 0) lines.push(cur.join(' '));
+  return lines.join('\n');
 }
 
 function splitIntoChunks(text: string, maxChars = 1400): string[] {
@@ -149,7 +183,7 @@ function splitIntoChunks(text: string, maxChars = 1400): string[] {
 
 async function extractPdfPages(
   buffer: Buffer
-): Promise<Array<{ pdfPageNumber: number; printedPageNumber: string | null; text: string }>> {
+): Promise<Array<{ pdfPageNumber: number; printedPageNumber: string | null; text: string; lineText?: string }>> {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
   const loadingTask = pdfjs.getDocument({
     data: new Uint8Array(buffer),
@@ -157,7 +191,7 @@ async function extractPdfPages(
     disableFontFace: true,
   });
   const doc = await loadingTask.promise;
-  const pages: Array<{ pdfPageNumber: number; printedPageNumber: string | null; text: string }> = [];
+  const pages: Array<{ pdfPageNumber: number; printedPageNumber: string | null; text: string; lineText?: string }> = [];
 
   for (let i = 1; i <= doc.numPages; i++) {
     const page = await doc.getPage(i);
@@ -171,6 +205,7 @@ async function extractPdfPages(
       pdfPageNumber: i,
       printedPageNumber: detectPrintedPageFromText(rawLines),
       text: pageText,
+      lineText: pdfItemsToLines(content.items as Array<{ str?: string; hasEOL?: boolean; transform?: number[] }>),
     });
   }
 
@@ -205,7 +240,7 @@ export async function indexUploadedBook(params: {
   const baseDir = params.dataDir || DATA_DIR;
   const tenantDirs = ensureTenantDirectories(baseDir, params.ownerId);
 
-  let extractedPages: Array<{ pdfPageNumber: number; printedPageNumber: string | null; text: string }> = [];
+  let extractedPages: Array<{ pdfPageNumber: number; printedPageNumber: string | null; text: string; lineText?: string }> = [];
   let ocrUsed = false;
   let usage: UsageMetrics = { tokensUsed: 0, estimatedCostUsd: 0 };
 
@@ -221,7 +256,7 @@ export async function indexUploadedBook(params: {
   } else if (params.fileType === 'docx') {
     const res = await mammoth.extractRawText({ buffer: params.fileBuffer });
     const rawText = res.value || '';
-    const sections = splitIntoChunks(rawText, 2200);
+    const sections = groupParagraphs(rawText, 2200);
     extractedPages = sections.map((text, idx) => ({
       pdfPageNumber: idx + 1,
       printedPageNumber: detectPrintedPageFromText(text),
@@ -268,12 +303,12 @@ export async function indexUploadedBook(params: {
   for (const page of extractedPages) {
     const subChunks = splitIntoChunks(page.text, 1400);
     const vol = Math.min(params.volumesCount, Math.max(1, Math.ceil(page.pdfPageNumber / pagesPerVolume)));
-    const pageHeads = headingCandidates(page.text);
+    const pageHeads = headingCandidates(page.lineText ?? page.text);
     subChunks.forEach((chunkText, subIdx) => {
       const flat = normalizeArabic(chunkText);
-      const headings = pageHeads.filter((h) => flat.includes(h));
+      const inChunk = pageHeads.filter((h) => flat.includes(h.norm));
       rawChunks.push({
-        ...(headings.length > 0 ? { headings } : {}),
+        ...(inChunk.length > 0 ? { headings: inChunk.map((h) => h.norm), headingTexts: inChunk.map((h) => h.text) } : {}),
         chunkId: `${params.bookId}_p${page.pdfPageNumber}_${subIdx}`,
         bookId: params.bookId,
         ownerId: params.ownerId,
@@ -481,7 +516,7 @@ export async function hybridSearchLibrary(params: {
     if (model === LOCAL_EMBEDDING_MODEL_ID) sem = Math.max(0, (sem - 0.7) / 0.3);
     const lex = lexicalArabicScore(normalizedQuery, chunk.normalizedText);
     const titleBonus = normalizeArabic(chunk.bookTitle).includes(normalizedQuery) ? 0.2 : 0;
-    const hb = headingBoost(normalizedQuery, chunk.headings);
+    const hb = headingBoost(normalizedQuery, chunk.headings, chunk.headingTexts);
     const score = (queryVec.length > 0 ? sem * 0.65 + lex * 0.35 + titleBonus : lex + titleBonus) + hb.boost;
     return { ...chunk, score, matchedHeading: hb.heading };
   });

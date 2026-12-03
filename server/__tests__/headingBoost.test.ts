@@ -7,7 +7,7 @@ import { headingBoost, headingCandidates, hybridSearchLibrary, indexUploadedBook
 
 test('headingCandidates keeps short title-like lines, drops poetry, digits and long lines', () => {
   const h = headingCandidates('ص 12\nغزوة بدر الكبرى\n% بيت شعر % بيت\nقال ابن اسحاق ثم إن رسول الله صلى الله عليه وسلم سار\nكلمة\nسنة 2 هجرية');
-  assert.deepEqual(h, [normalizeArabic('غزوة بدر الكبرى')]);
+  assert.deepEqual(h, [{ norm: normalizeArabic('غزوة بدر الكبرى'), text: 'غزوة بدر الكبرى' }]);
 });
 
 test('headingBoost needs the query to cover at least half of the heading line', () => {
@@ -25,5 +25,20 @@ test('a chapter titled like the query outranks chunks that only mention it', asy
   await indexUploadedBook({ bookId: 'bk', ownerId: 'u1', title: 'كتاب', author: 'م', category: 'السيرة النبوية', edition: '', volumesCount: 1, fileBuffer: Buffer.from(txt), fileName: 'bk.txt', fileType: 'txt', fileUrl: 'x', skipEmbeddings: true, dataDir: dir });
   const r = await hybridSearchLibrary({ query: 'غزوة بدر', ownerId: 'u1', topK: 3, dataDir: dir });
   assert.equal(r[0].pdfPageNumber, 3);
-  assert.equal(r[0].matchedHeading, normalizeArabic('غزوة بدر الكبرى'));
+  assert.equal(r[0].matchedHeading, 'غزوة بدر الكبرى'); // display form, ة kept
+});
+
+for (const type of ['docx', 'pdf'] as const) {
+  test(`${type} upload: chapter heading is detected on its own line and ranks first (fixture made in LibreOffice)`, async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `hb-${type}-`));
+    await indexUploadedBook({ bookId: 'fx', ownerId: 'u1', title: 'ك', author: 'م', category: 'السيرة النبوية', edition: '', volumesCount: 1, fileBuffer: fs.readFileSync(path.join(import.meta.dirname, 'fixtures', `fx.${type}`)), fileName: `fx.${type}`, fileType: type, fileUrl: 'x', skipEmbeddings: true, dataDir: dir });
+    const r = await hybridSearchLibrary({ query: 'غزوة بدر', ownerId: 'u1', topK: 1, dataDir: dir });
+    assert.equal(r[0].matchedHeading, 'غزوة بدر الكبرى');
+  });
+}
+
+test('pdfItemsToLines splits on y movement and end-of-line marks', async () => {
+  const { pdfItemsToLines } = await import('../libraryStore.ts');
+  const t = pdfItemsToLines([{ str: 'عنوان', transform: [1, 0, 0, 1, 0, 700] }, { str: 'فصل', transform: [1, 0, 0, 1, 0, 700] }, { str: 'نص', transform: [1, 0, 0, 1, 0, 680] }, { str: 'آخر', hasEOL: true, transform: [1, 0, 0, 1, 0, 680] }, { str: 'سطر', transform: [1, 0, 0, 1, 0, 660] }]);
+  assert.equal(t, 'عنوان فصل\nنص آخر\nسطر');
 });
