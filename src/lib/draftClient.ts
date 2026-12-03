@@ -109,7 +109,16 @@ export class DraftClient {
    * Send the newest local copy to the server. Never throws for network trouble: it reports the state instead.
    * 409: the other copy is kept as a local version, then ours is re-sent on top of it, so both stay in the history.
    */
-  async sync(key: string, api: DraftApi, online: () => boolean = () => (typeof navigator === 'undefined' ? true : navigator.onLine)): Promise<SaveState> {
+  private syncChain = new Map<string, Promise<unknown>>();
+  /** One sync per draft at a time. Found in a real browser: the online event and the autosave timer synced together and the second one saw the first one's own write as a conflict. */
+  sync(key: string, api: DraftApi, online?: () => boolean): Promise<SaveState> {
+    const prev = this.syncChain.get(key) ?? Promise.resolve();
+    const next = prev.catch(() => undefined).then(() => this.syncOnce(key, api, online));
+    this.syncChain.set(key, next);
+    return next;
+  }
+
+  private async syncOnce(key: string, api: DraftApi, online: () => boolean = () => (typeof navigator === 'undefined' ? true : navigator.onLine !== false)): Promise<SaveState> {
     const head = await this.getHead(key);
     if (!head) return { kind: 'idle' };
     const savedAt = head.updatedAt;
@@ -121,6 +130,10 @@ export class DraftClient {
     try {
       let r = await api.put(key, restored.content, head.serverRevision);
       let conflict = false;
+      // Same text on both sides is not a conflict: just adopt the server's revision.
+      if (r.status === 'conflict' && JSON.stringify(r.current.content) === JSON.stringify(restored.content)) {
+        r = { status: 'ok', revision: r.currentRevision, savedAt: r.current.savedAt };
+      }
       if (r.status === 'conflict') {
         conflict = true;
         // Their copy is kept as a local version (recoverable from the history), then OUR text becomes the head again and

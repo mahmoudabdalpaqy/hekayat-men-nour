@@ -45,6 +45,14 @@ describe('browser draft client: atomic local copy and honest sync state', () => 
     assert.equal(txt((await client.restoreLocal('story'))!.content), 'مسودة');
   });
 
+  it('10. two syncs fire at once (online event + autosave timer, seen in a real browser): no false conflict, one server revision, server-saved', async () => {
+    const { client } = await newBrowser(); const store = new DraftStore(mkRoot()); const { api } = serverApi(store);
+    await client.saveLocal('story', { text: 'one' });
+    const [a, b] = await Promise.all([client.sync('story', api, () => true), client.sync('story', api, () => true)]);
+    assert.equal(a.kind, 'server-saved'); assert.equal(b.kind, 'server-saved');
+    assert.equal(store.get('alice', 'story').revision, 1);
+  });
+
   it('2. offline, then back online: syncs, and only then says it is on the server', async () => {
     const store = new DraftStore(mkRoot()); const { client } = await newBrowser(); const { api } = serverApi(store);
     await client.saveLocal('story', { text: 'v1' });

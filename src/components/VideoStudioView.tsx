@@ -110,7 +110,7 @@ export function VideoStudioView({
   // Draft = the settings and the scene TEXT. Generated audio and backdrop images are large and re-creatable, so they are not in the draft.
   const draft = useDraft({
     uid: user?.uid,
-    id: `video-studio:${mode}`,
+    id: `video-studio-${mode}`,
     enabled: !projectId,
     value: {
       settings: { aspectRatio, durationSec, quality, fontFamily, themeColor, voiceName, voiceSpeed, detailLevel, includeAppLogo, channelName, includeSourcesOutro, burnCaptions, kenBurns },

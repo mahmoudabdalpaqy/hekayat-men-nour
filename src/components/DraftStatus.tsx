@@ -4,8 +4,8 @@ import { draftStatusText } from '../lib/draftClient';
 const TONE: Record<string, string> = {
   info: 'text-[#5B6B66] dark:text-[#9DB3AB]',
   ok: 'text-emerald-700 dark:text-emerald-400',
-  warn: 'text-amber-700 dark:text-amber-400',
-  error: 'text-red-700 dark:text-red-400 font-semibold',
+  warn: 'text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2 dark:text-amber-200 dark:bg-amber-950 dark:border-amber-800',
+  error: 'text-red-900 bg-red-50 border border-red-300 rounded-lg px-3 py-2 font-semibold dark:text-red-200 dark:bg-red-950 dark:border-red-800',
 };
 
 /** One line: what is saved, where, and when. Says "على الخادم" only when the server really has the draft. */
@@ -19,7 +19,7 @@ export function DraftStatus({ state, notice, onDismiss }: { state: SaveState; no
           {onDismiss && <button type="button" onClick={onDismiss} className="shrink-0 underline">إخفاء</button>}
         </div>
       )}
-      {s.text && <p role="status" aria-live="polite" data-state={state.kind} className={`text-xs ${TONE[s.tone]}`}>{s.text}</p>}
+      {s.text && <p role="status" aria-live="polite" data-state={state.kind} className={`text-sm ${TONE[s.tone]}`}>{s.text}</p>}
     </div>
   );
 }

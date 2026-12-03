@@ -1,28 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { authFetch } from '../lib/apiClient';
+import { makeHttpDraftApi, draftKey } from '../lib/draftHttpApi';
 import { DraftClient, draftStatusText, openDraftDb, type DraftApi, type SaveState } from '../lib/draftClient';
 
 const SAVE_DELAY_MS = 500; // at most this much typing can be lost if the browser is killed in the instant after a keystroke
 
-const api: DraftApi = {
-  async put(id, content, baseRevision) {
-    const res = await authFetch(`/api/drafts/${encodeURIComponent(id)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content, baseRevision }) });
-    if (res.status === 409) {
-      const j = await res.json();
-      if (j.code === 'CONFLICT' && j.current) return { status: 'conflict', currentRevision: j.currentRevision, current: { content: j.current.content, savedAt: j.current.savedAt } };
-    }
-    if (!res.ok) throw new Error(`draft save failed ${res.status}`);
-    const j = await res.json();
-    return { status: 'ok', revision: j.revision, savedAt: j.savedAt };
-  },
-  async get(id) {
-    const res = await authFetch(`/api/drafts/${encodeURIComponent(id)}`);
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`draft load failed ${res.status}`);
-    const j = await res.json();
-    return { revision: j.revision, savedAt: j.savedAt, content: j.content };
-  },
-};
+const api: DraftApi = makeHttpDraftApi(authFetch);
 
 /**
  * Autosave + restore for one draft. `value` is the user's work; `apply` puts a restored draft back into the screen.
@@ -61,7 +44,7 @@ export function useDraft<T>(opts: { uid: string | undefined; id: string; value: 
   useEffect(() => {
     if (!enabled || !uid || typeof indexedDB === 'undefined') return;
     let cancelled = false;
-    keyRef.current = `${uid}:${id}`;
+    keyRef.current = draftKey(uid, id);
     restoredRef.current = false;
     (async () => {
       try {
