@@ -1,0 +1,36 @@
+# Mandate gap audit (2026-12-03, by me, from the code in dev/v6.3)
+
+Method: I read the mandate sections 7 to 24 and searched the repo for each feature (file names, route list, grep). "Not found" means I found no code for it. "Exists" means code is present; it does NOT mean I tested it unless a doc says so. This is a first audit, not a proof.
+
+## Not built (no code found)
+- 7.1 AIOrchestrator: no central AI layer. App code calls gemini.ts, groq.ts, localEmbeddings.ts directly. costPolicy.ts gates external calls, but there is no device-capability detection, model manager, scheduler or failure-reason log.
+- 7.2/7.3 model tiers, model download UI (name, size, delete), Ollama connector: none.
+- 8.1 personal library: no folders, notes, bookmarks, reading history, or book/metadata export. Upload, search and delete exist.
+- 8.2 public library (shared, separate from private, with licence/publisher/year fields): none. Only the 3 read-only starter books.
+- 8.3 BookDiscoveryAdapter (legal/open book search, licence state, SSRF-safe fetch): none. /api/commons/search is for images, not books. No SSRF guard found.
+- 9 reader: page view exists (SourcePageModal, /page/:n). No chapter index panel, in-book search, text selection notes, bookmarks, last-position save. No manual chapter-index correction. Page-range selection for summaries: not found.
+- 10 summaries: generated summaries are deliberately off (measured no-ship). Not built: per-chapter/pages/book/topic modes, six summary levels, the summary record (book id, pages used, method, model, completeness, verification status). Search with cited passages is the only grounded feature.
+- 11 encyclopedia: none.
+- 12 story studio: drafts and approval exist. No event splitting, per-event sources, version history UI beyond the drafts panel, or the five-state content separation.
+- 13 video: exists as a story-based exporter. Not built: sources from book/chapter/pages/summary, 12-stage pipeline, auto vs interactive mode, resume-after-close of an export project, low-quality preview, WebCodecs. Audio: upload and TTS routes exist; recording the user's voice, sound effects and speed/volume controls not found.
+- 14 sharing/publishing: story approval exists (server-side, tested). Not built: the 7 states (Private, Draft, Pending Review, Approved, Published, Rejected, Withdrawn) as a workflow, publication request, rejection reasons, correction request, withdrawal, content reporting, copyright review.
+- 15 academy: none (no paths, lessons, quizzes, flashcards, progress).
+- 16 admin: dashboard, zero-cost, alerts, content audit, tenants, audit log exist (admin/ views). Not verified by me against the mandate lists; reports, per-provider quota remaining and "reasons operations were refused" not confirmed.
+- 17 account deletion and personal data export policy: no delete-account or export-all-my-data route found. Mandatory item 9.
+- 20.4-20.7: tests for missing model, failed model download, out-of-memory, summaries, video interruption/resume do not exist because those features do not.
+- 21 migration framework with version, description, verification, result log, resume, rollback: migration.ts exists for the registry/Firestore move. A general versioned-schema runner with rollback is not built.
+
+## Exists, and I have proven working this program
+Storage atomicity and upload kill-safety, drafts (server, client, UI, conflicts, two tabs, idle tab, history), clear-all-data restore, quotas and rate limits, single-instance lock, Gemini zero-cost lock, cited-passage search with headings, embeddings with resume, starter library with licence, media secret.
+
+## Exists but not re-verified by me
+Firestore rules (86/86 at c7cb14f; I re-ran test:rules earlier but not after the latest commits), admin views, story verification flow, Quran view, PWA shell and offline page, video exporter, TTS, whisper, commons image import, image depiction policy.
+
+## Cannot be verified by me at all
+Windows run, real Android phone, real Gemini, HTTPS hosting, Firebase console state (rules deployed or not).
+
+## Rough
+Ranks 2-3 of search are noisy; Waqidi/Khayyat rank-1 weaker than Ibn Hisham; section label is the nearest preceding heading only; conflict panel shows English field names; server-side older draft versions have no read API; PDF headings only tested on synthetic fixtures; Arabic OCR only on clean synthetic text.
+
+## Size, honestly
+Built and proven: sections 3, 4, 5, 6, parts of 7.4, 8.1 (basic), 12 (drafts), 17 (rules, isolation), 19 (shell), parts of 20. Not built: 7.1-7.3, 8.2, 8.3, 9 (most), 10 (summaries), 11, 13 (pipeline), 14 (workflow), 15, 17.9, 21 (general). That is most of the product vision, not a finishing touch.
