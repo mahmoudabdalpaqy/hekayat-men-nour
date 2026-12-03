@@ -38,5 +38,6 @@ export function demoVerifier(): TokenVerifierFn {
 
 /** The demo user is the admin so every screen can be seen. Nobody else is. */
 export async function demoAdminLookup(uid: string): Promise<boolean> {
-  return uid === DEMO_UID;
+  // DEMO_NOT_ADMIN=1 lets a test see the app as an ordinary user (used to test account deletion, which admins cannot do).
+  return uid === DEMO_UID && process.env.DEMO_NOT_ADMIN !== '1';
 }

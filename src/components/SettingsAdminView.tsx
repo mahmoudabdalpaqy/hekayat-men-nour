@@ -15,6 +15,7 @@ import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { authFetch } from '../lib/apiClient';
 import { PWAInstallButton } from './pwa/PWAStatusControls';
+import { AccountDataPanel } from './AccountDataPanel';
 import type { ActiveNavSection } from '../types/studio';
 
 interface StorageStats {
@@ -417,6 +418,7 @@ export function SettingsAdminView({ onNavigate }: { onNavigate?: (sec: ActiveNav
           </div>
         </section>
       )}
+      <AccountDataPanel />
     </div>
   );
 }

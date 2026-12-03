@@ -1622,6 +1622,26 @@ export class TenantRegistryStore {
     const stories = readJsonMap<StoryOwnerRecord>(this.storiesFile);
     return Object.values(stories).filter((s) => s.ownerId === uid);
   }
+
+  listMediaForTenant(uid: string): MediaAssetRecord[] {
+    return Object.values(readJsonMap<MediaAssetRecord>(this.mediaFile)).filter((m) => m.ownerId === uid);
+  }
+
+  /** Account deletion: removes this tenant's registry records (tenant, media, projects, story owners). Under the tenant lock. Idempotent. */
+  async purgeTenantRecords(uid: string): Promise<{ tenant: boolean; media: number; projects: number; stories: number }> {
+    return this.withTenantLock(uid, () => {
+      const tenants = readJsonMap<TenantRecord>(this.tenantsFile);
+      const hadTenant = uid in tenants;
+      if (hadTenant) { delete tenants[uid]; this.saveTenants(tenants); }
+      const drop = <T extends { ownerId: string }>(file: string): number => {
+        const m = readJsonMap<T>(file);
+        const keys = Object.keys(m).filter((k) => (m[k] as { ownerId: string }).ownerId === uid);
+        if (keys.length) { for (const k of keys) delete m[k]; writeJsonAtomic(file, m); }
+        return keys.length;
+      };
+      return { tenant: hadTenant, media: drop<MediaAssetRecord>(this.mediaFile), projects: drop<ProjectOwnerRecord>(this.projectsFile), stories: drop<StoryOwnerRecord>(this.storiesFile) };
+    });
+  }
 }
 
 export const defaultTenantRegistry = new TenantRegistryStore();

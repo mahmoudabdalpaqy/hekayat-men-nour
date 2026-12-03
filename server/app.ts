@@ -1,5 +1,6 @@
 import { publicMessage } from './publicError.ts';
 import { writeFileAtomic } from './atomicFile.ts';
+import { buildAccountExport, deleteAccountData, DELETE_CONFIRM_PHRASE } from './accountData.ts';
 import { isDemoMode } from './demoMode.ts';
 import { buildDemoStory } from './demoStory.ts';
 import { checkAudioName, checkBookName, inspectAudioFile, inspectBookFile, UploadRejected } from './uploadInspect.ts';
@@ -188,7 +189,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   app.use('/api', createRateLimiter({ windowMs: 60_000, max: 600 }));
   const heavyLimit = createSharedRateLimiter({ windowMs: 60_000, max: 30, fallbackMax: 10, scope: 'heavy', store: trustedFs });
   const heavyUserLimit = createUserRateLimiter({ windowMs: 60_000, max: 30 });
-  const HEAVY_ROUTES: Array<string | RegExp> = ['/api/library/search', '/api/stories/generate', '/api/studio/scenes', '/api/studio/tts', '/api/studio/export-mp4', '/api/library/timeline', '/api/commons/search', '/api/commons/import', '/api/library/upload', '/api/studio/upload-audio', '/api/stories/verify', /^\/api\/library\/book\/[^/]+\/summarize$/];
+  const HEAVY_ROUTES: Array<string | RegExp> = ['/api/account/export', '/api/library/search', '/api/stories/generate', '/api/studio/scenes', '/api/studio/tts', '/api/studio/export-mp4', '/api/library/timeline', '/api/commons/search', '/api/commons/import', '/api/library/upload', '/api/studio/upload-audio', '/api/stories/verify', /^\/api\/library\/book\/[^/]+\/summarize$/];
   for (const route of HEAVY_ROUTES) {
     app.use(route, heavyLimit);
   }
@@ -390,6 +391,30 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
       console.warn(`DRAFT_DELETED by user uid=${req.auth!.uid} id=${String(req.params.id)}`);
       res.status(204).end();
     } catch (e) { draftError(res, e); }
+  });
+
+  // ---- Account export and deletion (mandate 17.9). Server-side only; the account must confirm in words. ----
+  app.get('/api/account/export', security.requireAuth(), async (req, res) => {
+    try {
+      const out = await buildAccountExport({ registry, drafts, firestore: trustedFs, uid: req.auth!.uid });
+      res.setHeader('Content-Disposition', 'attachment; filename="hekayat-account-export.json"');
+      res.json(out);
+    } catch (e) { console.error('Account export failed:', e instanceof Error ? e.message : 'unknown'); res.status(500).json({ error: 'تعذّر تجهيز نسخة بياناتك.' }); }
+  });
+  app.delete('/api/account', security.requireAuth(), async (req, res) => {
+    const auth = req.auth!;
+    const body = (req.body ?? {}) as { confirm?: unknown; email?: unknown };
+    if (body.confirm !== DELETE_CONFIRM_PHRASE || typeof body.email !== 'string' || !auth.email || body.email.trim().toLowerCase() !== auth.email.toLowerCase()) {
+      res.status(400).json({ error: 'حذف الحساب يحتاج تأكيدا صريحا: أرسل العبارة المطلوبة وبريدك.', code: 'CONFIRM_REQUIRED' });
+      return;
+    }
+    if (auth.role === 'admin') { res.status(403).json({ error: 'حساب المدير لا يُحذف من هنا.', code: 'ADMIN_NOT_DELETABLE' }); return; }
+    try {
+      const report = await deleteAccountData({ registry, firestore: trustedFs, uid: auth.uid });
+      console.warn(`ACCOUNT_DELETED by user uid=${auth.uid} stories=${report.storiesDeleted} failures=${report.storyDeleteFailures.length}`);
+      if (report.storyDeleteFailures.length) { res.status(502).json({ error: 'لم تكتمل الإزالة. لم يُحذف شيء آخر. أعد المحاولة.', code: 'PARTIAL', report }); return; }
+      res.json({ deleted: true, report, note: 'حساب الدخول نفسه (جوجل/Firebase) لا يحذفه هذا الخادم.' });
+    } catch (e) { console.error('Account delete failed:', e instanceof Error ? e.message : 'unknown'); res.status(500).json({ error: 'تعذّر حذف الحساب. أعد المحاولة.' }); }
   });
 
   app.get('/api/tenant/quota', security.requireAuth(), (req, res) => {
