@@ -16,6 +16,7 @@ export function useDraft<T>(opts: { uid: string | undefined; id: string; value: 
   const { uid, id, value, apply, enabled = true, isPristine } = opts;
   const [state, setState] = useState<SaveState>({ kind: 'idle' });
   const [notice, setNotice] = useState<string | null>(null);
+  const [history, setHistory] = useState<{ rev: number; savedAt: string; content: unknown; origin: string }[]>([]);
   const [conflicts, setConflicts] = useState<{ id: string; savedAt: string; content: unknown }[]>([]);
   const clientRef = useRef<DraftClient | null>(null);
   const keyRef = useRef('');
@@ -142,7 +143,17 @@ export function useDraft<T>(opts: { uid: string | undefined; id: string; value: 
   useEffect(() => {
     const c = clientRef.current;
     if (c && keyRef.current) void c.getConflicts(keyRef.current).then(setConflicts).catch(() => undefined);
+    // Older copies kept on this device (the ring of the last few saves). The newest one is the current text, so it is left out.
+    if (c && keyRef.current) void c.listVersions(keyRef.current).then((vs) => setHistory(vs.slice(1).flatMap((v) => { try { return [{ rev: v.rev, savedAt: v.savedAt, content: JSON.parse(v.text), origin: v.origin }]; } catch { return []; } }))).catch(() => undefined);
   }, [state]);
+
+  /** Put an older saved copy back on the screen. Deletes nothing: the next autosave stores it as the newest version. */
+  const restoreVersion = (rev: number) => {
+    const v = history.find((h) => h.rev === rev);
+    if (!v) return;
+    applyRef.current(v.content as T);
+    setNotice('أُعيدت نسخة أقدم إلى الشاشة. سيُحفظ هذا النص كنسخة جديدة تلقائيا.');
+  };
 
   const adoptConflict = async (cid: string) => {
     const c = clientRef.current; const key = keyRef.current;
@@ -161,5 +172,5 @@ export function useDraft<T>(opts: { uid: string | undefined; id: string; value: 
     setState(await c.sync(key, api));
   };
 
-  return { conflicts, adoptConflict, discardConflict, state, notice, dismissNotice: () => setNotice(null), status: draftStatusText(state) };
+  return { history, restoreVersion, conflicts, adoptConflict, discardConflict, state, notice, dismissNotice: () => setNotice(null), status: draftStatusText(state) };
 }

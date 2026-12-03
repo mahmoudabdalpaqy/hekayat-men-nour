@@ -10,7 +10,7 @@ const TONE: Record<string, string> = {
 
 /** One line: what is saved, where, and when. Says "على الخادم" only when the server really has the draft. */
 type Conflict = { id: string; savedAt: string; content: unknown };
-type Draft = { state: SaveState; notice: string | null; dismissNotice: () => void; conflicts: Conflict[]; adoptConflict: (id: string) => Promise<void>; discardConflict: (id: string) => Promise<void> };
+type Draft = { history?: { rev: number; savedAt: string; content: unknown; origin: string }[]; restoreVersion?: (rev: number) => void; state: SaveState; notice: string | null; dismissNotice: () => void; conflicts: Conflict[]; adoptConflict: (id: string) => Promise<void>; discardConflict: (id: string) => Promise<void> };
 
 /** Every field of the other copy, not only the strings: numbers, choices, lists. Field names are shown as stored so nothing is hidden. */
 const show = (v: unknown): string => (typeof v === 'string' ? v : JSON.stringify(v));
@@ -39,6 +39,25 @@ function ConflictPanel({ draft }: { draft: Draft }) {
   );
 }
 
+function HistoryPanel({ draft }: { draft: Draft }) {
+  const h = draft.history ?? [];
+  if (h.length === 0 || !draft.restoreVersion) return null;
+  return (
+    <details data-testid="draft-history" className="rounded-lg border border-[#D8DDD7] p-2 text-xs dark:border-[#2A3A35]">
+      <summary className="cursor-pointer">نسخ أقدم محفوظة على هذا الجهاز ({h.length})</summary>
+      <div className="mt-2 space-y-2">
+        {h.map((v) => (
+          <div key={v.rev} className="rounded bg-[#F4F5F2] p-2 dark:bg-[#1B2A25]">
+            <p className="mb-1 font-semibold">{new Date(v.savedAt).toLocaleString('ar-EG', { hour: 'numeric', minute: '2-digit', second: '2-digit', day: 'numeric', month: 'short' })}</p>
+            {preview(v.content).map((t, i) => <p key={i} data-testid="history-text" className="whitespace-pre-wrap">{t}</p>)}
+            <button type="button" data-testid="history-restore" onClick={() => draft.restoreVersion?.(v.rev)} className="mt-1 rounded-lg border border-[#0D5C46] px-3">استرجع هذه النسخة</button>
+          </div>
+        ))}
+      </div>
+    </details>
+  );
+}
+
 export function DraftStatus({ draft }: { draft: Draft }) {
   const { state, notice, dismissNotice: onDismiss } = draft;
   const s = draftStatusText(state);
@@ -51,6 +70,7 @@ export function DraftStatus({ draft }: { draft: Draft }) {
         </div>
       )}
       {draft.conflicts.length > 0 && <ConflictPanel draft={draft} />}
+      <HistoryPanel draft={draft} />
       {s.text && <p role="status" aria-live="polite" data-state={state.kind} className={`text-sm ${TONE[s.tone]}`}>{s.text}</p>}
     </div>
   );
