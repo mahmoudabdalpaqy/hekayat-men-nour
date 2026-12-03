@@ -38,3 +38,16 @@ With the sandbox's ffmpeg 8.1 three video tests fail (png output pattern). That 
 - The three screens save a draft only when the content is not empty/pristine. A draft is never deleted automatically.
 - IndexedDB can be evicted by the browser; `navigator.storage.persist()` is requested but the browser may refuse.
 - Server copy is one disk, single instance. No multi-server safety is claimed.
+
+## Two different versions (real browser, two separate Chrome profiles = two devices, same account)
+Script: scripts/draft-conflict-browser.mjs (committed). Screenshots: /downloads/draft-conflict-screens.png. Findings first: the earlier warning text promised "restore the other copy from the history" but no such screen existed, and the 5-version ring would have pushed the other copy out after a few autosaves. Fixed: the other copy is pinned outside the ring, shown in full in the page, with "use this version" (swap: my current text is pinned in its place) and "delete the other copy" (asks for confirmation; the only way a copy is removed).
+Results read from the page:
+- Case 1 (B opened before A saved; A saves; B types different text): B's save returns 409. B is told: "وُجدت نسخة أخرى مختلفة ... ولم تُفقد", A's text is shown in full under it and sits in IndexedDB. B kept typing 12 more times (more than the ring of 5): A's text still pinned. B's text becomes the server head; A's text stays on the server as the previous version.
+- B clicks "use this version": B's box now shows A's text and B's old text is pinned in the panel (swap, nothing lost). A reloads: sees A's text, no conflict (the server head is A's again after the swap).
+- Case 2 (A edits offline, B saves to the server later, A reloads online): banner says the server copy won because it is newer; A's textarea shows B's text; A's offline text is shown in the panel.
+- Case 3 (A saves to the server, B edits offline later, B reloads online): banner says this device's copy won; the server's different copy is pinned and shown.
+- The banner now says which copy won and why (device only / server only / identical / server newer / device newer).
+Not covered: a server-side history screen (the server keeps the last 5 versions but nothing in the UI shows them); the loser is told only when that device next loads or syncs, not live; two tabs open at once in one browser (not run); the panel also lists non-text fields such as the category.
+
+## Checkbox/radio tap target
+scripts/mobile-checkbox-tap.mjs: a real touch at the far edge of the label row (away from the box) toggles the box: 5/5 on video studio, 5/5 on infographic, 2/2 on quotas at 360 wide. The boxes themselves are 24px; the 44px tap target is the label row.

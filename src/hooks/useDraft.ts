@@ -57,8 +57,13 @@ export function useDraft<T>(opts: { uid: string | undefined; id: string; value: 
         let local = await c.restoreLocal(key);
         let server: Awaited<ReturnType<DraftApi['get']>> = null;
         try { server = navigator.onLine === false ? null : await api.get(key); } catch { server = null; }
+        const differs = !!(local && server && JSON.stringify(local.content) !== JSON.stringify(server.content));
+        let serverWon = false;
         let chosen: { content: unknown; savedAt: string; from: 'الجهاز' | 'الخادم' } | null = local ? { content: local.content, savedAt: local.savedAt, from: 'الجهاز' } : null;
         if (server && (!chosen || server.savedAt > chosen.savedAt)) {
+          // The local copy is about to be hidden behind a newer server copy: pin it first (when the text differs) so it is never lost.
+          if (local && differs) await c.pinConflict(key, local.content, local.savedAt);
+          serverWon = true;
           await c.restoreFromServer(key, api);
           local = await c.restoreLocal(key);
           chosen = { content: server.content, savedAt: server.savedAt, from: 'الخادم' };
@@ -67,7 +72,13 @@ export function useDraft<T>(opts: { uid: string | undefined; id: string; value: 
         if (chosen && !isPristine(chosen.content as T) && JSON.stringify(chosen.content) !== JSON.stringify(latest.current)) {
           applyRef.current(chosen.content as T);
           lastSavedJson.current = JSON.stringify(chosen.content);
-          setNotice(`استعدنا مسودتك المحفوظة ${new Date(chosen.savedAt).toLocaleString('ar-EG', { hour: 'numeric', minute: '2-digit', day: 'numeric', month: 'short' })} (من ${chosen.from})`);
+          const when = new Date(chosen.savedAt).toLocaleString('ar-EG', { hour: 'numeric', minute: '2-digit', day: 'numeric', month: 'short' });
+          const why = !server ? `استعدنا مسودتك المحفوظة ${when} (من الجهاز، الخادم غير متاح الآن)`
+            : !local ? `استعدنا مسودتك المحفوظة ${when} من الخادم (لا توجد نسخة على هذا الجهاز)`
+            : !differs ? `استعدنا مسودتك المحفوظة ${when} (النسختان على الجهاز وعلى الخادم متطابقتان)`
+            : serverWon ? `النسختان مختلفتان. اخترنا نسخة الخادم (${when}) لأنها الأحدث. نسختك على هذا الجهاز لم تُفقد وتجدها أدناه.`
+            : `النسختان مختلفتان. اخترنا نسخة هذا الجهاز لأنها الأحدث. نسخة الخادم المختلفة محفوظة وستجدها أدناه.`;
+          setNotice(why);
         }
         restoredRef.current = true;
         setState(await c.sync(key, api));
