@@ -11,6 +11,7 @@ import { BOOK_CATEGORIES, type BookCategory } from '../types/studio';
 
 interface RagMatch {
   matchedHeading?: string | null;
+  section?: string | null;
   chunkId: string;
   bookId: string;
   bookTitle: string;
@@ -564,8 +565,10 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
                         <span>{t('lib_open_page')}</span>
                       </button>
                     </div>
-                    {item.matchedHeading && (
-                      <p className="text-xs font-semibold text-[#0D5C46] dark:text-[#34D399]">{t('lib_matched_heading')}: {item.matchedHeading}</p>
+                    {(item.matchedHeading || item.section) && (
+                      <p className="text-xs font-semibold text-[#0D5C46] dark:text-[#34D399]">
+                        {item.matchedHeading ? `${t('lib_matched_heading')}: ${item.matchedHeading}` : `${t('lib_section')}: ${item.section}`}
+                      </p>
                     )}
                     <p className="text-base font-display leading-loose text-[#14201B] dark:text-[#E6ECE9]">
                       «{item.originalText}»

@@ -897,6 +897,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
           fileUrl: m.fileUrl,
           originalText: m.text,
           matchedHeading: m.matchedHeading ?? null,
+          section: m.section ?? null,
           score: Number(m.score.toFixed(3)),
         })),
         summary: synthesis.summary,

@@ -1,5 +1,8 @@
 # Library search relevance, measured 2026-12-03
 
+> **Read this first.** Every number in this file comes from ONE book (Ibn Hisham, Sira), TEN queries written by the engineer, and ONE blind reader. It says: rank 1 was solid on these ten queries, ranks 2 and 3 are unreliable (about a third of them were off topic or only related). It is NOT a general claim about the quality of the search. The design answer to noisy ranks 2-3 is that every hit shows the book, volume, page and the chapter heading next to the exact text, so the reader can tell at once whether it is what they meant.
+
+
 Setup: Ibn Hisham, Sira (1616 chunks, avg 860 chars) from the starter library, embedded with the local multilingual-e5-small (142 ms per chunk on the 1-core build box, 4 min total) into a TEMP copy of the index (/tmp, not the repo). Search = the app's own hybridSearchLibrary, topK 3, EMBEDDING_PROVIDER=local. Only this one book; Waqidi and Khayyat not tested. The shipped starter index has NO embeddings (built keyword-only), so the real app today searches by keywords only; the numbers below are for what it would do after the starter is re-embedded locally.
 Judging: me, reading the top-3 text. 10 Arabic queries I wrote, one judge, no blind check.
 

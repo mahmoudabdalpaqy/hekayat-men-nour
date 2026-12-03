@@ -17,3 +17,16 @@ Machine: the build sandbox, 1 CPU core, 2 GB RAM, no GPU. Mahmoud's PC (i5, 8 GB
 
 ## Reading
 Embedding a library of a few thousand passages is minutes of CPU on a weak machine, and fits 8 GB. Nothing here proves summary or OCR quality.
+
+## First-start embedding, all three starter books, end to end (2026-12-03)
+
+Measured on this 1-core sandbox (Mahmoud's i5/8GB not measured; expect faster but same order).
+
+- Books: Ibn Hisham 1616 chunks, Waqidi 1144, Khayyat 466 = 3226 chunks, local-e5-small, dim 384.
+- Index build (lexical, searchable immediately): 877 ms.
+- Full embedding: started 16:58:52 EET, finished 17:14:27 EET = 15 min 35 s wall across 9 process runs (8 runs killed at 105 s to simulate restarts, plus model reload each run; a single uninterrupted run should be somewhat less).
+- RSS peak: 1362 MB during embedding, ~150 MB when idle with index loaded.
+- Restart behaviour: each killed run left a `.partial` file; the next run resumed from it and embedded only the remainder. Verified across 8 restarts; final indexes contain all 3226 embeddings. Before this change, a kill lost the whole book's embedding work. `.partial` files are invisible to search/index listings and deleted on completion.
+- Sections: real OpenITI `# |` headings carried per chunk (Ibn Hisham 1616/1616, Waqidi 1144/1144, Khayyat 462/466; the 4 without a section are front matter before the first heading).
+
+The user can search lexically within a second of first start; semantic results fill in over the next ~15 minutes in the background, and an app close/reopen does not restart the work.

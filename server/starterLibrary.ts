@@ -38,6 +38,14 @@ export function readStarterManifest(srcDir = STARTER_SRC_DIR): StarterManifestEn
   }
 }
 
+function readHeadings(srcDir: string, id: string): Array<{ page: number; text: string }> | undefined {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(srcDir, `${id}.headings.json`), 'utf8'));
+  } catch {
+    return undefined; // no real headings for this book: the line-shape guess is used
+  }
+}
+
 /** Builds (once) a lexical index for every starter book under the shared `starter` tenant. */
 export async function ensureStarterLibrary(
   dataDir = DATA_DIR,
@@ -72,6 +80,7 @@ export async function ensureStarterLibrary(
       fileType: 'txt',
       fileUrl: entry.source,
       skipEmbeddings: true,
+      sectionHeadings: readHeadings(srcDir, entry.id),
       dataDir,
     });
     const idxPath = path.join(dirs.indexes, `${entry.id}.json`);

@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const OUT = path.resolve('data/starter');
+const OUT = path.resolve(process.env.STARTER_OUT || 'data/starter');
 fs.mkdirSync(OUT, { recursive: true });
 const RAW = 'https://raw.githubusercontent.com/OpenITI';
 
@@ -49,14 +49,17 @@ function clean(raw) {
   const pages = [];
   let cur = [];
   let label = null;
+  let curHeads = [];
   const flush = () => {
     const text = cur.join('\n').replace(/\n{3,}/g, '\n\n').trim();
-    if (text.length > 0) pages.push({ label, text });
+    if (text.length > 0) pages.push({ label, text, heads: curHeads });
     cur = [];
+    curHeads = [];
   };
   const marked = body.replace(/PageV\d+P(\d+)/g, (_m, n) => `\n\u0001${Number(n)}\n`);
   for (const line0 of marked.split('\n')) {
     let line = line0.trim();
+    const isHeading = /^#+\s*\|/.test(line); // OpenITI mARkdown: "# |" marks a real chapter heading (a bare "#" only starts a paragraph)
     if (line.startsWith('\u0001')) {
       flush();
       label = line.slice(1);
@@ -72,6 +75,7 @@ function clean(raw) {
       .trim();
     if (!line || /^[#|~]+$/.test(line)) continue;
     cur.push(line);
+    if (isHeading) curHeads.push(line);
   }
   flush();
   return pages;
@@ -86,6 +90,9 @@ for (const b of BOOKS) {
   const pages = clean(raw);
   const txt = pages.map((p) => (p.label ? `ص ${p.label}\n${p.text}` : p.text)).join('\f');
   fs.writeFileSync(path.join(OUT, `${b.id}.txt`), txt, 'utf8');
+  // real chapter headings with the page number they sit on (page = position in this file, 1-based, same as the index's PDF page)
+  const heads = pages.flatMap((p, i) => p.heads.map((text) => ({ page: i + 1, text })));
+  fs.writeFileSync(path.join(OUT, `${b.id}.headings.json`), JSON.stringify(heads), 'utf8');
   manifest.push({
     id: b.id,
     title: b.title,

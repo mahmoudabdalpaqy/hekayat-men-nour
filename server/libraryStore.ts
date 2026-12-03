@@ -36,6 +36,8 @@ export interface BookChunk {
   headings?: string[];
   /** The same lines as written in the book (display form, parallel to `headings`). */
   headingTexts?: string[];
+  /** The chapter this chunk sits in: the last real heading at or before it (starter books carry real headings). */
+  section?: string;
 }
 
 export interface BookIndexFile {
@@ -105,7 +107,7 @@ function detectPrintedPageFromText(pageText: string): string | null {
   return null;
 }
 
-export const INDEX_VERSION = 3;
+export const INDEX_VERSION = 4;
 
 /** A line that could be a chapter title: 2 to 7 words, at most 45 chars, no digits or poetry/markup marks. Wrapped line fragments also match, so the ranking only trusts a heading the query covers (see headingBoost). */
 export function headingCandidates(pageText: string): Array<{ norm: string; text: string }> {
@@ -226,6 +228,8 @@ export async function indexUploadedBook(params: {
   fileUrl: string;
   forceOcr?: boolean;
   skipEmbeddings?: boolean;
+  /** Real chapter headings of the source (page = 1-based page number). When given they replace the line-shape guess. */
+  sectionHeadings?: Array<{ page: number; text: string }>;
   dataDir?: string;
 }): Promise<{
   totalPages: number;
@@ -300,15 +304,25 @@ export async function indexUploadedBook(params: {
   const totalPages = extractedPages.length;
   const pagesPerVolume = Math.max(1, Math.ceil(totalPages / Math.max(1, params.volumesCount)));
 
+  const realHeads = new Map<number, Array<{ norm: string; text: string }>>();
+  for (const h of params.sectionHeadings ?? []) {
+    const list = realHeads.get(h.page) ?? [];
+    list.push({ norm: normalizeArabic(h.text), text: h.text });
+    realHeads.set(h.page, list);
+  }
+  let currentSection: string | undefined;
+
   for (const page of extractedPages) {
     const subChunks = splitIntoChunks(page.text, 1400);
     const vol = Math.min(params.volumesCount, Math.max(1, Math.ceil(page.pdfPageNumber / pagesPerVolume)));
-    const pageHeads = headingCandidates(page.lineText ?? page.text);
+    const pageHeads = params.sectionHeadings ? (realHeads.get(page.pdfPageNumber) ?? []) : headingCandidates(page.lineText ?? page.text);
     subChunks.forEach((chunkText, subIdx) => {
       const flat = normalizeArabic(chunkText);
       const inChunk = pageHeads.filter((h) => flat.includes(h.norm));
+      if (params.sectionHeadings && inChunk.length > 0) currentSection = inChunk[inChunk.length - 1].text;
       rawChunks.push({
         ...(inChunk.length > 0 ? { headings: inChunk.map((h) => h.norm), headingTexts: inChunk.map((h) => h.text) } : {}),
+        ...(currentSection ? { section: currentSection } : {}),
         chunkId: `${params.bookId}_p${page.pdfPageNumber}_${subIdx}`,
         bookId: params.bookId,
         ownerId: params.ownerId,
@@ -614,7 +628,9 @@ export function getStorageStats(
 export async function reindexTenantEmbeddings(
   ownerId: string,
   dataDir = DATA_DIR,
-  model: string = LOCAL_EMBEDDING_MODEL_ID
+  model: string = LOCAL_EMBEDDING_MODEL_ID,
+  embedFn: (texts: string[], kind: 'query' | 'passage', model: string) => Promise<number[][]> = embedWithProvider,
+  opts: { batchSize?: number; saveEvery?: number } = {}
 ): Promise<{ reindexed: string[]; skipped: string[] }> {
   const reindexed: string[] = [];
   const skipped: string[] = [];
@@ -633,14 +649,32 @@ export async function reindexTenantEmbeddings(
       skipped.push(book.bookId);
       continue;
     }
-    const vectors = await embedWithProvider(book.chunks.map((c) => c.text), 'passage', model);
+    // Progress is kept in a side file (never read by search) so a kill, a sleep or a restart resumes instead of starting the book again.
+    const partialPath = `${full}.partial`;
+    const sig = String(book.chunks.reduce((n, c) => n + c.text.length, 0)); // text changed since the partial was written: do not reuse it
+    let vectors: number[][] = [];
+    try {
+      const part = JSON.parse(fs.readFileSync(partialPath, 'utf8')) as { model: string; chunkCount: number; sig?: string; vectors: number[][] };
+      if (part.model === model && part.chunkCount === book.chunks.length && part.sig === sig && part.vectors.length <= book.chunks.length) vectors = part.vectors;
+    } catch { /* no usable partial file: start from zero */ }
+    const batchSize = opts.batchSize ?? 32;
+    const saveEvery = opts.saveEvery ?? 160;
+    let sinceSave = 0;
+    const savePartial = () => writeFileAtomic(partialPath, JSON.stringify({ model, chunkCount: book.chunks.length, sig, vectors }));
+    while (vectors.length < book.chunks.length) {
+      const batch = book.chunks.slice(vectors.length, vectors.length + batchSize).map((c) => c.text);
+      const got = await embedFn(batch, 'passage', model);
+      if (got.length !== batch.length) throw new Error('embedder returned the wrong number of vectors');
+      vectors.push(...got);
+      sinceSave += got.length;
+      if (sinceSave >= saveEvery) { savePartial(); sinceSave = 0; }
+    }
     book.chunks.forEach((c, i) => {
       c.embedding = vectors[i] ?? [];
     });
     book.embeddingModel = model;
-    const tmp = `${full}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(book), 'utf8');
-    fs.renameSync(tmp, full);
+    writeFileAtomic(full, JSON.stringify(book));
+    try { fs.unlinkSync(partialPath); } catch { /* none */ }
     reindexed.push(book.bookId);
   }
   return { reindexed, skipped };
