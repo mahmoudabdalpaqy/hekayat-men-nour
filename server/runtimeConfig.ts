@@ -6,7 +6,7 @@ import path from 'node:path';
 /** PORT from the host (Render, Cloud Run, ...) with a development fallback. Rejects non-numeric or out-of-range values. */
 export function resolvePort(env: NodeJS.ProcessEnv = process.env): number {
   const raw = env.PORT;
-  if (raw === undefined || raw === '') return 3000;
+  if (raw === undefined || raw === '') return env.DEMO_MODE === '1' ? 3100 : 3000; // demo default 3100; PORT still overrides
   const n = Number(raw);
   if (!Number.isInteger(n) || n < 1 || n > 65535) throw new Error(`Invalid PORT "${raw}".`);
   return n;

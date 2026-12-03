@@ -25,6 +25,7 @@ export function useDraft<T>(opts: { uid: string | undefined; id: string; value: 
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const applyRef = useRef(apply); applyRef.current = apply;
   const latest = useRef(value); latest.current = value;
+  const channelRef = useRef<BroadcastChannel | null>(null);
 
   const flush = async () => {
     const c = clientRef.current; const key = keyRef.current;
@@ -36,6 +37,8 @@ export function useDraft<T>(opts: { uid: string | undefined; id: string; value: 
       const r = await c.saveLocal(key, latest.current, 'local', seenRev.current);
       seenRev.current = r.rev;
       lastSavedJson.current = json;
+      // Tell the other tabs of this profile at once, so an idle tab is not stuck showing the old text.
+      try { channelRef.current?.postMessage({ key, rev: r.rev, content: latest.current }); } catch { /* a tab mid-reload can throw; the notice is best-effort */ }
       if (r.foreignPinned) setNotice('عُدّلت هذه المسودة في تبويب آخر. نسخة التبويب الآخر لم تُفقد وتجدها أدناه.');
     } catch (e) {
       const head = await c.getHead(key).catch(() => undefined);
@@ -101,6 +104,30 @@ export function useDraft<T>(opts: { uid: string | undefined; id: string; value: 
     timer.current = setTimeout(() => { void flush(); }, SAVE_DELAY_MS);
     return () => { if (timer.current) clearTimeout(timer.current); };
   }); // runs after every render on purpose: it debounces on the value
+
+  // Live notice between tabs of this profile (BroadcastChannel is same-device only; nothing leaves the machine here).
+  // A tab with NO unsaved edits takes the other tab's text immediately. A tab WITH unsaved edits only gets the notice:
+  // its own text stays, and the existing expectRev path pins the other tab's copy as a conflict when it saves, so nothing is lost.
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const ch = new BroadcastChannel('hekayat-drafts');
+    channelRef.current = ch;
+    ch.onmessage = (m) => {
+      const msg = m.data as { key?: string; rev?: number; content?: unknown };
+      if (!msg || msg.key !== keyRef.current || typeof msg.rev !== 'number' || !restoredRef.current) return;
+      if (msg.rev <= (seenRev.current ?? 0)) return;
+      const clean = JSON.stringify(latest.current) === lastSavedJson.current;
+      if (clean) {
+        applyRef.current(msg.content as T);
+        lastSavedJson.current = JSON.stringify(msg.content);
+        seenRev.current = msg.rev;
+        setNotice('حُدّثت هذه المسودة من تبويب آخر الآن.');
+      } else {
+        setNotice('عُدّلت هذه المسودة في تبويب آخر الآن. تعديلاتك هنا باقية، ونسخة التبويب الآخر ستُحفظ معها عند الحفظ وستجدها أدناه.');
+      }
+    };
+    return () => { ch.close(); channelRef.current = null; };
+  }, []);
 
   useEffect(() => {
     const online = () => { const c = clientRef.current; if (c && keyRef.current) void c.sync(keyRef.current, api).then(setState); };
