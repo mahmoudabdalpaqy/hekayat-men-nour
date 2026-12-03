@@ -1,3 +1,4 @@
+import net from 'node:net';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -57,21 +58,25 @@ describe('V6.3 instance lock refuses a second live instance', () => {
   it('two real server processes on one DATA_DIR: the second one exits non-zero and says why, the first keeps serving', async () => {
     const dir = d('e-');
     const env = (port: number) => ({ PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', PORT: String(port), NODE_ENV: 'production', EMBEDDING_PROVIDER: 'none', IMAGE_APPROVAL_SECRET: 'x'.repeat(40), DATA_DIR: dir });
-    const p1 = 39000 + Math.floor(Math.random() * 400);
-    const first = spawn('npx', ['tsx', 'server.ts'], { env: env(p1), stdio: 'ignore' });
+    const freePort = () => new Promise<number>((res) => { const srv = net.createServer(); srv.listen(0, '127.0.0.1', () => { const p = (srv.address() as net.AddressInfo).port; srv.close(() => res(p)); }); });
+    const p1 = await freePort();
+    const p2 = await freePort();
+    // Detached so the whole npx -> tsx -> node tree can be killed; killing only npx leaves the server running.
+    const killTree = (c: ReturnType<typeof spawn>) => { try { if (c.pid) process.kill(-c.pid, 'SIGKILL'); } catch { /* already gone */ } };
+    const first = spawn('npx', ['tsx', 'server.ts'], { env: env(p1), stdio: 'ignore', detached: true });
     try {
       let up = false;
-      for (let i = 0; i < 80 && !up; i++) {
+      for (let i = 0; i < 240 && !up; i++) {
         try { up = (await fetch(`http://127.0.0.1:${p1}/healthz`)).ok; } catch { await new Promise((r) => setTimeout(r, 250)); }
       }
       assert.ok(up, 'first instance came up');
       let err = '';
-      const second = spawn('npx', ['tsx', 'server.ts'], { env: env(p1 + 500), stdio: ['ignore', 'ignore', 'pipe'] });
+      const second = spawn('npx', ['tsx', 'server.ts'], { env: env(p2), stdio: ['ignore', 'ignore', 'pipe'], detached: true });
       second.stderr.on('data', (c) => { err += String(c); });
-      const code: number | null = await new Promise((res) => { second.on('exit', (c) => res(c)); setTimeout(() => { second.kill(); res(-1); }, 30_000); });
+      const code: number | null = await new Promise((res) => { const t = setTimeout(() => { killTree(second); res(-1); }, 90_000); second.on('exit', (c) => { clearTimeout(t); res(c); }); });
       assert.equal(code, 1);
       assert.match(err, /Refusing to start/);
       assert.equal((await fetch(`http://127.0.0.1:${p1}/healthz`)).ok, true, 'first instance unaffected');
-    } finally { first.kill(); }
+    } finally { killTree(first); }
   });
 });

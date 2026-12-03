@@ -51,11 +51,20 @@ function gate(op: string): AiProvider {
   if (!c.ok) { record({ op, provider: c.provider, outcome: 'blocked', at: new Date().toISOString(), ms: Date.now() - t0, reason: c.reason }); throw new PublicError(c.reason); }
   return c.provider;
 }
+/**
+ * Does not pre-gate: each provider function already has its own early returns (no chunks, no texts) that
+ * involve no provider, and refuses through the zero-cost gate when it really needs one. The wrapper records
+ * the outcome and tells a lock refusal ("blocked") from a provider failure ("error").
+ */
 function wrap<A extends unknown[], R>(op: string, fn: (...a: A) => Promise<R>): (...a: A) => Promise<R> {
   return async (...a: A): Promise<R> => {
-    const provider = gate(op); const t0 = Date.now();
+    const provider = AI_OPERATIONS[op]?.provider ?? 'none'; const t0 = Date.now();
     try { const r = await fn(...a); record({ op, provider, outcome: 'ok', at: new Date().toISOString(), ms: Date.now() - t0 }); return r; }
-    catch (e) { record({ op, provider, outcome: 'error', at: new Date().toISOString(), ms: Date.now() - t0, reason: e instanceof Error ? e.message.slice(0, 200) : 'error' }); throw e; }
+    catch (e) {
+      const msg = e instanceof Error ? e.message : 'error';
+      record({ op, provider, outcome: /قفل الصفر تكلفة/.test(msg) ? 'blocked' : 'error', at: new Date().toISOString(), ms: Date.now() - t0, reason: msg.slice(0, 200) });
+      throw e;
+    }
   };
 }
 
