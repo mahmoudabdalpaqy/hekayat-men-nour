@@ -901,6 +901,8 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
         summary: synthesis.summary,
         hasInsufficientEvidence: synthesis.hasInsufficientEvidence,
         usage: synthesis.usage,
+        // false = the summary line is only a list of matches built by the server, no AI wrote it
+        aiGenerated: synthesis.usage.tokensUsed > 0,
       });
     } catch (err) {
       console.error('RAG search error:', err);

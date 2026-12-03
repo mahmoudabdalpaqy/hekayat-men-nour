@@ -37,6 +37,10 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
   const [searchCategory, setSearchCategory] = useState<string>('الكل');
   const [searching, setSearching] = useState(false);
   const [searchSummary, setSearchSummary] = useState<string | null>(null);
+  const [aiGenerated, setAiGenerated] = useState(false);
+  // Book summaries need an external AI. While the zero-cost lock is on there is no summary feature, so no button.
+  const [summaryAvailable, setSummaryAvailable] = useState(false);
+  useEffect(() => { fetch('/api/health').then((r) => r.json()).then((h) => setSummaryAvailable(h?.zeroCostLocked === false)).catch(() => setSummaryAvailable(false)); }, []);
   const [insufficientEvidence, setInsufficientEvidence] = useState(false);
   const [searchResults, setSearchResults] = useState<RagMatch[]>([]);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -231,12 +235,14 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
         results: RagMatch[];
         summary: string;
         hasInsufficientEvidence: boolean;
+        aiGenerated?: boolean;
         usage?: { tokensUsed: number; estimatedCostUsd: number };
       };
       if (!res.ok) throw new Error(data.error || t('lib_err_search'));
 
       setSearchResults(data.results || []);
       setSearchSummary(data.summary);
+      setAiGenerated(data.aiGenerated === true);
       setInsufficientEvidence(Boolean(data.hasInsufficientEvidence));
 
       if (data.usage?.tokensUsed) {
@@ -504,7 +510,7 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
               } space-y-1.5`}
             >
               <p className="text-xs font-semibold text-[#8C651D] dark:text-[#E5C88B]">
-                {t('lib_ai_summary')}
+                {aiGenerated ? t('lib_ai_summary') : t('lib_matches_only')}
               </p>
               <p className="text-sm leading-relaxed text-[#14201B] dark:text-[#F1F5F3]">{searchSummary}</p>
             </div>
@@ -616,14 +622,14 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
                         >
                           {t('lib_browse')}
                         </button>
-                        <button
+                        {summaryAvailable && <button
                           type="button"
                           disabled={summarizingId === book.id}
                           onClick={() => void summarizeBook(book.id, book.title)}
                           className="text-xs font-medium text-[#0D5C46] dark:text-[#34D399] hover:underline cursor-pointer disabled:opacity-50"
                         >
                           {summarizingId === book.id ? t('summarizing') : t('lib_summarize')}
-                        </button>
+                        </button>}
                         <button
                           type="button"
                           onClick={() => deleteBookRecord(book.id)}

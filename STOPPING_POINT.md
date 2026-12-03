@@ -11,3 +11,4 @@ Env: workspace PATH=/usr/bin:/bin:$HOME/node24/bin first (ffmpeg 4.4.2); JDK21 f
 - 3B passes a smoke test, 1.5B fails; licence of 3B unverified; need larger honesty check. Arabic OCR works on clean synthetic only. Docs: LOCAL_LLM_MEASUREMENT.md. Not wired into app.
 - DECISION: no generated summaries (3B invented a claim). Ship cited-passage search only. Docs updated.
 - Clear-all-data restore verified in real Chrome; banner wording bug fixed. Next: cited-passage search real-browser check; library upload to drafts.
+- Library search real-browser check done; label honest when no AI; summarize button hidden while locked (health.zeroCostLocked). Search relevance with EMBEDDING_PROVIDER=none is keyword-only and was weak for 'الهجرة إلى المدينة' (top hit about fighting). Next: library upload form to drafts; relevance check with local embeddings.
