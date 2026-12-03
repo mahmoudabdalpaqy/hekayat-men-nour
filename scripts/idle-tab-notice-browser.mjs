@@ -37,12 +37,14 @@ console.log('case1 clean idle tab: took text:', t2v1 === X, '| notice:', JSON.st
 const Y = 'نص مختلف كتبته في التبويب الثاني';
 const X2 = 'قصة جديدة كليا من التبويب الأول عن أبي بكر';
 await T2.ev(`document.querySelector('[data-testid=draft-status] [role=status] button')?.click()`);
-await T1.typeIn(X2); await sleep(50); await T2.typeIn(Y); // tab1 autosaves first (500 ms), tab2 is still dirty when the broadcast arrives
-await sleep(4500);
+// make tab2's 500 ms autosave wait 8 s so the broadcast deterministically lands while tab2 is dirty
+await T2.ev(`(()=>{const o=window.setTimeout;window.setTimeout=(f,d,...a)=>o(f,d===500?8000:d,...a);})()`);
+await T2.typeIn(Y); await sleep(100); await T1.typeIn(X2); // tab1 autosaves first (500 ms), tab2 is still dirty when the broadcast arrives
+await sleep(3000);
 const t2v2 = await T2.value(); const t2n2 = await T2.notice();
 console.log('case2 dirty idle tab: kept own text:', t2v2 === Y, '| notice:', JSON.stringify(t2n2));
 // tab2's autosave of Y (with stale expectRev) should pin tab1's X2 as a conflict
-await sleep(4000);
+await sleep(8000);
 const t2p = (await T2.panel()) + ' ## ' + (await T1.panel());
 console.log('case2 tab1 copy or tab2 copy kept in a conflict panel:', t2p.includes(X2) || t2p.includes(Y));
 // tab1 still sees its own text
