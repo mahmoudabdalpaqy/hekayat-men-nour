@@ -5,6 +5,7 @@ import { isDemoMode } from './demoMode.ts';
 import { buildDemoStory } from './demoStory.ts';
 import { checkAudioName, checkBookName, inspectAudioFile, inspectBookFile, UploadRejected } from './uploadInspect.ts';
 import express, { type Express } from 'express';
+import { ReaderStore, ReaderError } from './readerStore.ts';
 import fs from 'fs';
 import multer from 'multer';
 import { partDiskStorage } from './partStorage.ts';
@@ -356,6 +357,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   // Authenticated tenant quota & storage probe
   // ---- Drafts (V6.3): per-account, versioned, atomic. See docs/DRAFTS_POLICY.md. Nothing here deletes a draft except the explicit DELETE. ----
   const drafts = new DraftStore(dataDir);
+  const reader = new ReaderStore(dataDir);
   const draftError = (res: express.Response, err: unknown) => {
     if (err instanceof DraftError) {
       const status = { BAD_ID: 400, TOO_LARGE: 413, TOO_MANY: 409, CONFLICT: 409, NOT_FOUND: 404, CORRUPT: 500 }[err.code];
@@ -396,7 +398,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   // ---- Account export and deletion (mandate 17.9). Server-side only; the account must confirm in words. ----
   app.get('/api/account/export', security.requireAuth(), async (req, res) => {
     try {
-      const out = await buildAccountExport({ registry, drafts, firestore: trustedFs, uid: req.auth!.uid });
+      const out = await buildAccountExport({ registry, drafts, firestore: trustedFs, uid: req.auth!.uid, reader: reader.get(req.auth!.uid) });
       res.setHeader('Content-Disposition', 'attachment; filename="hekayat-account-export.json"');
       res.json(out);
     } catch (e) { console.error('Account export failed:', e instanceof Error ? e.message : 'unknown'); res.status(500).json({ error: 'تعذّر تجهيز نسخة بياناتك.' }); }
@@ -781,6 +783,80 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
       printedPageNumber: content.printedPageNumber,
       text: content.text,
     });
+  });
+
+  // ---- Reader and personal library data: last position, bookmarks, notes, folders, book export. Per user, server-side. ----
+  const readerFail = (res: express.Response, e: unknown) => {
+    if (e instanceof ReaderError) { res.status(e.code === 'NOT_FOUND' ? 404 : e.code === 'LIMIT' ? 409 : 400).json({ error: e.message, code: e.code }); return; }
+    console.error('reader store failed', e instanceof Error ? e.message : String(e));
+    res.status(500).json({ error: 'تعذّر حفظ بيانات القراءة.', code: 'READER_FAILED' });
+  };
+  /** The caller may only attach reading data to a book they can read: their own or a starter book. */
+  const readableBook = (uid: string, bookId: unknown) => {
+    if (typeof bookId !== 'string' || !isValidSafeId(bookId)) throw new ReaderError('bookId is not valid.', 'BAD_INPUT');
+    const b = getBookIndex(bookId, undefined, dataDir);
+    if (!b || (b.ownerId !== uid && b.ownerId !== STARTER_OWNER_ID)) throw new ReaderError('Book not found.', 'NOT_FOUND');
+    return b;
+  };
+  const rd = (req: express.Request) => (req.body ?? {}) as Record<string, unknown>;
+  app.get('/api/reader/state', security.requireAuth(), (req, res) => { try { res.json(reader.get(req.auth!.uid)); } catch (e) { readerFail(res, e); } });
+  app.put('/api/reader/progress', security.requireAuth(), async (req, res) => {
+    try { const b = readableBook(req.auth!.uid, rd(req).bookId); res.json(await reader.setProgress(req.auth!.uid, b.bookId, rd(req).page)); } catch (e) { readerFail(res, e); }
+  });
+  app.post('/api/reader/bookmarks', security.requireAuth(), async (req, res) => {
+    try { const b = readableBook(req.auth!.uid, rd(req).bookId); res.status(201).json(await reader.addBookmark(req.auth!.uid, b.bookId, rd(req).page, rd(req).label)); } catch (e) { readerFail(res, e); }
+  });
+  app.delete('/api/reader/bookmarks/:id', security.requireAuth(), async (req, res) => {
+    try { await reader.removeBookmark(req.auth!.uid, String(req.params.id)); res.status(204).end(); } catch (e) { readerFail(res, e); }
+  });
+  app.post('/api/reader/notes', security.requireAuth(), async (req, res) => {
+    try { const b = readableBook(req.auth!.uid, rd(req).bookId); res.status(201).json(await reader.addNote(req.auth!.uid, b.bookId, rd(req).page, rd(req).quote, rd(req).text)); } catch (e) { readerFail(res, e); }
+  });
+  app.patch('/api/reader/notes/:id', security.requireAuth(), async (req, res) => {
+    try { res.json(await reader.editNote(req.auth!.uid, String(req.params.id), rd(req).text)); } catch (e) { readerFail(res, e); }
+  });
+  app.delete('/api/reader/notes/:id', security.requireAuth(), async (req, res) => {
+    try { await reader.removeNote(req.auth!.uid, String(req.params.id)); res.status(204).end(); } catch (e) { readerFail(res, e); }
+  });
+  app.post('/api/reader/folders', security.requireAuth(), async (req, res) => {
+    try { res.status(201).json(await reader.addFolder(req.auth!.uid, rd(req).name)); } catch (e) { readerFail(res, e); }
+  });
+  app.delete('/api/reader/folders/:id', security.requireAuth(), async (req, res) => {
+    try { await reader.removeFolder(req.auth!.uid, String(req.params.id)); res.status(204).end(); } catch (e) { readerFail(res, e); }
+  });
+  app.put('/api/reader/book-folder', security.requireAuth(), async (req, res) => {
+    try { const b = readableBook(req.auth!.uid, rd(req).bookId); await reader.setBookFolder(req.auth!.uid, b.bookId, rd(req).folderId ?? null); res.json({ ok: true }); } catch (e) { readerFail(res, e); }
+  });
+  /** Export one book: its details, the extracted text page by page, and this user's own bookmarks and notes for it. JSON, or plain text with ?format=txt. */
+  app.get('/api/library/book/:bookId/export', security.requireAuth(), (req, res) => {
+    try {
+      const uid = req.auth!.uid;
+      const b = readableBook(uid, req.params.bookId);
+      const byPage = new Map<number, string[]>();
+      for (const c of b.chunks) { const a = byPage.get(c.pdfPageNumber) ?? []; a.push(c.text); byPage.set(c.pdfPageNumber, a); }
+      const pages = [...byPage.entries()].sort((x, y) => x[0] - y[0]).map(([page, t]) => ({ page, text: t.join('\n\n') }));
+      const st = reader.get(uid);
+      const bookmarks = st.bookmarks.filter((x) => x.bookId === b.bookId);
+      const notes = st.notes.filter((x) => x.bookId === b.bookId);
+      const safeName = b.bookId.replace(/[^A-Za-z0-9_-]/g, '');
+      if (req.query.format === 'txt') {
+        const lines = [`${b.bookTitle}`, `${b.author}`, `${b.edition}`, ''];
+        for (const p of pages) lines.push(`--- صفحة ${p.page} ---`, p.text, '');
+        if (bookmarks.length) { lines.push('=== العلامات المرجعية ==='); for (const m of bookmarks) lines.push(`ص ${m.page}${m.label ? ': ' + m.label : ''}`); lines.push(''); }
+        if (notes.length) { lines.push('=== ملاحظاتي ==='); for (const n of notes) lines.push(`ص ${n.page}${n.quote ? ' «' + n.quote + '»' : ''}: ${n.text}`); }
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="book-${safeName}.txt"`);
+        res.send(lines.join('\n'));
+        return;
+      }
+      res.setHeader('Content-Disposition', `attachment; filename="book-${safeName}.json"`);
+      res.json({
+        format: 'hekayat-book-export-v1', exportedAt: new Date().toISOString(),
+        book: { bookId: b.bookId, title: b.bookTitle, author: b.author, category: b.category, edition: b.edition, fileType: b.fileType, totalPages: b.totalPages, licence: b.licence ?? null, sourceName: b.sourceName ?? null, sourceUrl: b.sourceUrl ?? null },
+        pages, bookmarks, notes,
+        notIncluded: ['The original uploaded file itself: download it from the library before deleting.'],
+      });
+    } catch (e) { readerFail(res, e); }
   });
 
   // Grounded summary of one of the caller's own indexed books (page-cited, tenant-isolated)

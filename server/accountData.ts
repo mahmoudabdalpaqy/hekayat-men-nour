@@ -18,11 +18,13 @@ export interface AccountExport {
   files: Array<{ relativePath: string; mediaType: string; sizeBytes?: number; createdAt: string }>;
   libraryBooks: Array<{ bookId: string; title: string; author: string; category: string; totalPages: number; chunks: number }>;
   projects: Array<{ projectId: string; storyId?: string }>;
+  /** Last positions, bookmarks, notes and folders. */
+  reader?: unknown;
   notIncluded: string[];
 }
 
 /** Everything the server holds for this account that is readable as data. Binary files are listed, not bundled (no archive library in the project). */
-export async function buildAccountExport(opts: { registry: TenantRegistryStore; drafts: DraftStore; firestore: TrustedFirestore; uid: string }): Promise<AccountExport> {
+export async function buildAccountExport(opts: { registry: TenantRegistryStore; drafts: DraftStore; firestore: TrustedFirestore; uid: string; reader?: unknown }): Promise<AccountExport> {
   const { registry, drafts, firestore, uid } = opts;
   const t = registry.getTenant(uid);
   const stories: AccountExport['stories'] = [];
@@ -57,6 +59,7 @@ export async function buildAccountExport(opts: { registry: TenantRegistryStore; 
     storiesUnreadable,
     files: registry.listMediaForTenant(uid).map((m) => ({ relativePath: m.relativePath, mediaType: m.mediaType, sizeBytes: m.sizeBytes, createdAt: m.createdAt })),
     libraryBooks: books,
+    ...(opts.reader !== undefined ? { reader: opts.reader } : {}),
     projects: registry.listProjectsForTenant(uid).map((p) => ({ projectId: p.projectId, ...(p.storyId ? { storyId: p.storyId } : {}) })),
     notIncluded: [
       'The uploaded book, audio, image and video FILES themselves: only their names and sizes are listed. Download them from the app before deleting.',
