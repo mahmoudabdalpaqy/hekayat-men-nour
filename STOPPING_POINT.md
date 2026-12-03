@@ -8,3 +8,4 @@ Env: workspace PATH=/usr/bin:/bin:$HOME/node24/bin first (ffmpeg 4.4.2); JDK21 f
 - Multer partial upload DONE (partStorage.ts, .part then rename, sweep on first tenant touch; SIGKILL test). Next: two-tabs real-browser test, then local AI measurement.
 - Two-tabs defect fixed (expectRev pin in saveLocal, test 12, real-browser script). Limit: idle tab not notified live. Next: local AI measurement (i5/8GB), library/OCR, summaries with citations.
 - Local AI: embeddings measured (docs/LOCAL_AI_MEASUREMENT.md). whisper, Arabic OCR, local LLM NOT measured. Next: Arabic OCR with ara traineddata if obtainable free, library OCR path, summaries with citations (needs a local LLM decision).
+- 3B passes a smoke test, 1.5B fails; licence of 3B unverified; need larger honesty check. Arabic OCR works on clean synthetic only. Docs: LOCAL_LLM_MEASUREMENT.md. Not wired into app.
