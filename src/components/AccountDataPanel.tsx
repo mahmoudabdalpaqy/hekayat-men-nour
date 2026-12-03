@@ -32,7 +32,7 @@ export function AccountDataPanel() {
       const r = await authFetch('/api/account', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: phrase, email }) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { setMsg(j.error || 'تعذّر الحذف.'); return; }
-      setMsg('حُذفت بيانات حسابك من الخادم. حساب الدخول (جوجل) نفسه لا نحذفه نحن؛ يمكنك حذفه من إعدادات حساب جوجل.');
+      setMsg('حُذفت بيانات حسابك من الخادم. حساب الدخول (جوجل) نفسه لا نحذفه نحن؛ يمكنك حذفه من إعدادات حساب جوجل. وجهازك يحتفظ بنسخ مسودات خاصة به: لمسحها افتح إعدادات المتصفح، ثم بيانات الموقع، واحذف بيانات هذا الموقع.');
       setTimeout(() => { void logout(); }, 4000);
     } catch { setMsg('تعذّر الحذف. لم يُحذف شيء مؤكد. أعد المحاولة.'); } finally { setBusy(false); }
   };
