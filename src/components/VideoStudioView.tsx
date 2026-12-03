@@ -19,6 +19,8 @@ import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { authFetch, fetchAuthorizedMediaUrl } from '../lib/apiClient';
 import { getDimensions, loadImageElement, renderSceneToCanvas } from '../lib/canvasRenderer';
 import type { StudioScene, VideoProject } from '../types/studio';
+import { useDraft } from '../hooks/useDraft';
+import { DraftStatus } from './DraftStatus';
 import { AuthorizedAudio, AuthorizedDownloadLink } from './AuthorizedMedia';
 
 interface VideoStudioViewProps {
@@ -104,6 +106,25 @@ export function VideoStudioView({
   const [exportingMp4, setExportingMp4] = useState(false);
   const [exportedUrl, setExportedUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Draft = the settings and the scene TEXT. Generated audio and backdrop images are large and re-creatable, so they are not in the draft.
+  const draft = useDraft({
+    uid: user?.uid,
+    id: `video-studio:${mode}`,
+    enabled: !projectId,
+    value: {
+      settings: { aspectRatio, durationSec, quality, fontFamily, themeColor, voiceName, voiceSpeed, detailLevel, includeAppLogo, channelName, includeSourcesOutro, burnCaptions, kenBurns },
+      scenes: scenes.map(({ backdropImage: _b, audioUrl: _a, ...rest }) => rest),
+    },
+    apply: (d) => {
+      const x = d.settings;
+      setAspectRatio(x.aspectRatio); setDurationSec(x.durationSec); setQuality(x.quality); setFontFamily(x.fontFamily); setThemeColor(x.themeColor);
+      setVoiceName(x.voiceName); setVoiceSpeed(x.voiceSpeed); setDetailLevel(x.detailLevel); setIncludeAppLogo(x.includeAppLogo); setChannelName(x.channelName);
+      setIncludeSourcesOutro(x.includeSourcesOutro); setBurnCaptions(x.burnCaptions); setKenBurns(x.kenBurns);
+      if (d.scenes.length && scenesRef.current.length === 0) setScenes(d.scenes as StudioScene[]);
+    },
+    isPristine: (v) => v.scenes.length === 0,
+  });
 
   // Live Preview Playback state
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -623,6 +644,7 @@ export function VideoStudioView({
 
   return (
     <div className="space-y-8">
+      <DraftStatus state={draft.state} notice={draft.notice} onDismiss={draft.dismissNotice} />
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-2xl font-bold text-[#14201B] dark:text-[#F1F5F3]">

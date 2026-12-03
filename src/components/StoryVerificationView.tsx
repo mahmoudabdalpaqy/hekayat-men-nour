@@ -15,6 +15,8 @@ import { useAuth } from '../contexts/AuthContext';
 import { useStudioData } from '../contexts/StudioDataContext';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { authFetch } from '../lib/apiClient';
+import { useDraft } from '../hooks/useDraft';
+import { DraftStatus } from './DraftStatus';
 import { STORY_CATEGORIES, type StoryCategory, type StoryRecord } from '../types/studio';
 
 interface StoryVerificationViewProps {
@@ -46,6 +48,15 @@ export function StoryVerificationView({
   const [verifying, setVerifying] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const draft = useDraft({
+    uid: user?.uid,
+    id: 'story-verification',
+    enabled: !selectedStoryId,
+    value: { title, category, originalText, revisedText },
+    apply: (d) => { setTitle(d.title); setCategory(d.category); setOriginalText(d.originalText); setRevisedText(d.revisedText); },
+    isPristine: (v) => !v.title.trim() && !v.originalText.trim() && !v.revisedText.trim(),
+  });
 
   useEffect(() => {
     if (activeStory) {
@@ -260,6 +271,7 @@ export function StoryVerificationView({
             onSubmit={handleAnalyzeAndSave}
             className="bg-white dark:bg-[#16211E] border border-[#E4E6E1] dark:border-[#243530] rounded-xl p-6 space-y-4"
           >
+            <DraftStatus state={draft.state} notice={draft.notice} onDismiss={draft.dismissNotice} />
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <label className="md:col-span-2 space-y-1.5 text-xs">
                 <span className="font-medium block">{t('sv_f_title')}</span>
