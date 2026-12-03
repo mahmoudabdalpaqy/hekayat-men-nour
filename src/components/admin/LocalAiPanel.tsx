@@ -45,10 +45,10 @@ export function LocalAiPanel() {
       <p className="text-xs opacity-80">لا توجد ميزة في التطبيق تستخدم نموذجاً محلياً بعد. هذه اللوحة تعرض الحقائق وتتيح التنزيل والحذف بضغطة منك فقط. {d.assumes}.</p>
       <ul className="text-xs space-y-1">
         <li>الذاكرة: {(d.device.totalMemoryMB / 1024).toFixed(1)} جيجا، الأنوية: {d.device.cpuCores}</li>
-        <li>المستوى الموصى به: {d.recommended.tier} ({d.recommended.why})</li>
+        <li>المستوى الموصى به: {d.recommended.tier} ({d.recommended.why}). ملاءمة النماذج للذاكرة تقدير بقاعدة تقريبية وليست قياساً.</li>
         <li>الحد الأقصى لعمليات الذكاء الاصطناعي المتزامنة: {d.concurrencyLimit}</li>
         <li>المساحة الفارغة لمجلد النماذج: {gb(d.disk.freeBytes)}</li>
-        <li>أكبر نموذج يُسمح بتنزيله: {gb(d.maxModelBytes)}</li>
+        <li>أكبر نموذج يُسمح بتنزيله: {gb(d.maxModelBytes)} (تخمين غير مقيس: نحو 4 جيجا ذاكرة أثناء التشغيل على جهاز 8 جيجا بدون GPU؛ لم يُجرَّب مع نموذج حقيقي)</li>
       </ul>
       {d.ollama.available ? (
         <table className="w-full text-xs" data-testid="local-models">
