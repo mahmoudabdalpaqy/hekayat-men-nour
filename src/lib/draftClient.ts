@@ -1,0 +1,174 @@
+/**
+ * Browser side of drafts (V6.3). See docs/DRAFTS_POLICY.md.
+ * Local copy: IndexedDB `hekayat-drafts`. One transaction adds the version and moves the head together, so a stop at any
+ * point leaves the old head or the new one, never half. Server copy: PUT/GET /api/drafts/:id with a revision number.
+ * Nothing in this file deletes a draft. Only versions older than the last LOCAL_KEEP are pruned, inside the same
+ * transaction that already holds the new head.
+ */
+export const LOCAL_KEEP = 5;
+const DB_NAME = 'hekayat-drafts';
+
+export interface DraftApi {
+  put(id: string, content: unknown, baseRevision: number | null): Promise<{ status: 'ok'; revision: number; savedAt: string } | { status: 'conflict'; currentRevision: number; current: { content: unknown; savedAt: string } }>;
+  get(id: string): Promise<{ revision: number; savedAt: string; content: unknown } | null>;
+}
+
+export interface DraftHead { key: string; head: number; serverRevision: number | null; syncedLocalRev: number; updatedAt: string; lastServerSavedAt: string | null; conflictNote: string | null }
+export interface DraftVersion { key: string; rev: number; savedAt: string; sha256: string; text: string; origin: 'local' | 'server' | 'server-conflict' }
+
+export type SaveState =
+  | { kind: 'idle' }
+  | { kind: 'saving' }
+  | { kind: 'local-only'; localSavedAt: string; reason: 'offline' | 'server-error' | 'pending' }
+  | { kind: 'server-saved'; localSavedAt: string; serverSavedAt: string }
+  | { kind: 'conflict-kept-both'; localSavedAt: string }
+  | { kind: 'failed'; lastGoodAt: string | null; message: string };
+
+export interface ClientHooks {
+  /** Test hook inside the local save transaction. Throwing aborts the transaction (a crash before commit). */
+  at?: (stage: 'start' | 'version-put' | 'head-put' | 'prune') => void;
+}
+
+const sha256Hex = async (text: string): Promise<string> => {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+};
+
+const req = <T,>(r: IDBRequest<T>): Promise<T> => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+const done = (tx: IDBTransaction): Promise<void> => new Promise((res, rej) => { tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error ?? new Error('Transaction aborted')); });
+
+export function openDraftDb(factory: IDBFactory = indexedDB, name = DB_NAME): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const r = factory.open(name, 1);
+    r.onupgradeneeded = () => {
+      const db = r.result;
+      db.createObjectStore('heads', { keyPath: 'key' });
+      db.createObjectStore('versions', { keyPath: ['key', 'rev'] });
+    };
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+}
+
+export class DraftClient {
+  constructor(private readonly db: IDBDatabase, private readonly hooks: ClientHooks = {}, private readonly now: () => string = () => new Date().toISOString()) {}
+
+  /** Atomic local save. Resolves only after the transaction committed. */
+  async saveLocal(key: string, content: unknown, origin: DraftVersion['origin'] = 'local'): Promise<{ rev: number; savedAt: string }> {
+    const text = JSON.stringify(content);
+    const hash = await sha256Hex(text);
+    const savedAt = this.now();
+    const tx = this.db.transaction(['heads', 'versions'], 'readwrite');
+    const finished = done(tx);
+    finished.catch(() => undefined);
+    const heads = tx.objectStore('heads');
+    const versions = tx.objectStore('versions');
+    let rev = 0;
+    try {
+      this.hooks.at?.('start');
+      const cur = (await req(heads.get(key))) as DraftHead | undefined;
+      rev = (cur?.head ?? 0) + 1;
+      await req(versions.put({ key, rev, savedAt, sha256: hash, text, origin } satisfies DraftVersion));
+      this.hooks.at?.('version-put');
+      const next: DraftHead = { key, head: rev, serverRevision: cur?.serverRevision ?? null, syncedLocalRev: cur?.syncedLocalRev ?? 0, updatedAt: savedAt, lastServerSavedAt: cur?.lastServerSavedAt ?? null, conflictNote: cur?.conflictNote ?? null };
+      await req(heads.put(next));
+      this.hooks.at?.('head-put');
+      // prune only versions older than the last LOCAL_KEEP, in the same transaction that already holds the new head
+      this.hooks.at?.('prune');
+      const old = rev - LOCAL_KEEP;
+      for (let r = old; r >= 1 && r > old - 50; r--) versions.delete([key, r]);
+    } catch (e) {
+      try { tx.abort(); } catch { /* already finished */ }
+      await finished.catch(() => undefined);
+      throw e;
+    }
+    await finished;
+    return { rev, savedAt };
+  }
+
+  async getHead(key: string): Promise<DraftHead | undefined> {
+    return (await req(this.db.transaction('heads').objectStore('heads').get(key))) as DraftHead | undefined;
+  }
+
+  async listVersions(key: string): Promise<DraftVersion[]> {
+    const all = (await req(this.db.transaction('versions').objectStore('versions').getAll())) as DraftVersion[];
+    return all.filter((v) => v.key === key).sort((a, b) => b.rev - a.rev);
+  }
+
+  /** Newest version that verifies (checksum). Reports which time it restored from and what it skipped. */
+  async restoreLocal(key: string): Promise<{ content: unknown; savedAt: string; rev: number; skippedCorrupt: number[]; origin: DraftVersion['origin'] } | null> {
+    const skipped: number[] = [];
+    for (const v of await this.listVersions(key)) {
+      if ((await sha256Hex(v.text)) === v.sha256) return { content: JSON.parse(v.text), savedAt: v.savedAt, rev: v.rev, skippedCorrupt: skipped, origin: v.origin };
+      skipped.push(v.rev);
+    }
+    return null;
+  }
+
+  /**
+   * Send the newest local copy to the server. Never throws for network trouble: it reports the state instead.
+   * 409: the other copy is kept as a local version, then ours is re-sent on top of it, so both stay in the history.
+   */
+  async sync(key: string, api: DraftApi, online: () => boolean = () => (typeof navigator === 'undefined' ? true : navigator.onLine)): Promise<SaveState> {
+    const head = await this.getHead(key);
+    if (!head) return { kind: 'idle' };
+    const savedAt = head.updatedAt;
+    if (head.syncedLocalRev === head.head && head.serverRevision !== null) return { kind: 'server-saved', localSavedAt: savedAt, serverSavedAt: head.lastServerSavedAt ?? savedAt };
+    if (!online()) return { kind: 'local-only', localSavedAt: savedAt, reason: 'offline' };
+    const restored = await this.restoreLocal(key);
+    if (!restored) return { kind: 'failed', lastGoodAt: null, message: 'no intact local copy' };
+    let sentRev = restored.rev;
+    try {
+      let r = await api.put(key, restored.content, head.serverRevision);
+      let conflict = false;
+      if (r.status === 'conflict') {
+        conflict = true;
+        // Their copy is kept as a local version (recoverable from the history), then OUR text becomes the head again and
+        // is sent on top of theirs. The server keeps theirs as the previous version. Neither text is lost.
+        await this.saveLocal(key, r.current.content, 'server-conflict');
+        sentRev = (await this.saveLocal(key, restored.content, 'local')).rev;
+        r = await api.put(key, restored.content, r.currentRevision);
+        if (r.status === 'conflict') return { kind: 'local-only', localSavedAt: savedAt, reason: 'server-error' };
+      }
+      const fresh = (await this.getHead(key))!;
+      const tx = this.db.transaction('heads', 'readwrite');
+      tx.objectStore('heads').put({ ...fresh, serverRevision: r.revision, lastServerSavedAt: r.savedAt, syncedLocalRev: sentRev === fresh.head ? sentRev : fresh.syncedLocalRev, conflictNote: conflict ? r.savedAt : fresh.conflictNote } satisfies DraftHead);
+      await done(tx);
+      const after = (await this.getHead(key))!;
+      if (after.syncedLocalRev !== after.head) return { kind: 'local-only', localSavedAt: after.updatedAt, reason: 'pending' };
+      return conflict ? { kind: 'conflict-kept-both', localSavedAt: savedAt } : { kind: 'server-saved', localSavedAt: savedAt, serverSavedAt: r.savedAt };
+    } catch {
+      return { kind: 'local-only', localSavedAt: savedAt, reason: online() ? 'server-error' : 'offline' };
+    }
+  }
+
+  /** Browser data was cleared: bring the server copy back into IndexedDB as a new local version. */
+  async restoreFromServer(key: string, api: DraftApi): Promise<{ content: unknown; savedAt: string; revision: number } | null> {
+    const s = await api.get(key);
+    if (!s) return null;
+    await this.saveLocal(key, s.content, 'server');
+    const h = (await this.getHead(key))!;
+    const tx = this.db.transaction('heads', 'readwrite');
+    tx.objectStore('heads').put({ ...h, serverRevision: s.revision, lastServerSavedAt: s.savedAt, syncedLocalRev: h.head } satisfies DraftHead);
+    await done(tx);
+    return { content: s.content, savedAt: s.savedAt, revision: s.revision };
+  }
+}
+
+/** Arabic status text. It says "على الخادم" only for kind 'server-saved'. */
+export function draftStatusText(state: SaveState, locale = 'ar-EG'): { text: string; tone: 'info' | 'ok' | 'warn' | 'error' } {
+  const t = (iso: string) => new Date(iso).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
+  switch (state.kind) {
+    case 'idle': return { text: '', tone: 'info' };
+    case 'saving': return { text: 'جاري الحفظ…', tone: 'info' };
+    case 'server-saved': return { text: `تم الحفظ على الجهاز وعلى الخادم · ${t(state.serverSavedAt)}`, tone: 'ok' };
+    case 'local-only': return {
+      text: state.reason === 'offline'
+        ? `محفوظ على هذا الجهاز فقط · ${t(state.localSavedAt)} · لا يوجد اتصال، لم يُحفظ على الخادم بعد وسيُرسل عند عودة الاتصال`
+        : `محفوظ على هذا الجهاز فقط · ${t(state.localSavedAt)} · لم يُحفظ على الخادم بعد، سنحاول مرة أخرى`,
+      tone: 'warn',
+    };
+    case 'conflict-kept-both': return { text: `وُجدت نسختان مختلفتان وتم الاحتفاظ بالاثنتين · ${t(state.localSavedAt)} · يمكنك استعادة النسخة الأخرى من السجل`, tone: 'warn' };
+    case 'failed': return { text: state.lastGoodAt ? `تعذّر الحفظ. آخر نسخة سليمة محفوظة ${t(state.lastGoodAt)}` : 'تعذّر الحفظ ولا توجد نسخة سابقة. لا تغلق الصفحة وانسخ نصك', tone: 'error' };
+  }
+}
