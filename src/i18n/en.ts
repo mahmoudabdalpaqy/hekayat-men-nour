@@ -397,6 +397,7 @@ export const en: Record<keyof typeof ar, string> = {
   rd_page: 'p.',
   rd_delete: 'Delete note',
   rd_confirm_delete: 'Delete this note?',
+  lib_ocr_off: 'Reading scanned books (OCR) is switched off by the zero-cost lock. A scan with no text layer cannot be added now.',
   lib_all_books: 'All books',
   lib_folder_delete: 'Delete folder (books stay)',
   lib_folder_delete_confirm: 'Delete this folder? Books are not deleted; they go back to no folder.',

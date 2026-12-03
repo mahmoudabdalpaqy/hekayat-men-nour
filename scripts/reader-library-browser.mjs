@@ -22,6 +22,7 @@ await click('المكتبة'); await sleep(2500);
 // Seed one book through the real upload form (a 10-page text file made from repeated paragraphs).
 await click('إضافة كتاب جديد'); await sleep(1000);
 const inputs = await ev(`[...document.querySelectorAll('form input')].map((i,n)=>n+':'+i.type+':'+(i.placeholder||i.name||''))`); console.log('form inputs:', JSON.stringify(inputs));
+console.log('ocr-off note:', await ev(`document.querySelector('[data-testid=lib-ocr-off]')?.innerText`), '| force-ocr checkbox disabled:', await ev(`document.querySelectorAll('form input[type=checkbox]')[0].disabled`));
 const doc = await send('DOM.getDocument'); 
 const fileNode = await send('DOM.querySelector',{nodeId:doc.result.root.nodeId, selector:'input[type=file]'});
 await send('DOM.setFileInputFiles',{nodeId:fileNode.result.nodeId, files:['/tmp/testbook.pdf']});

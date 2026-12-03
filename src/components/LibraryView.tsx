@@ -5,6 +5,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useDraft } from '../hooks/useDraft';
 import { DraftStatus } from './DraftStatus';
 import { useStudioData } from '../contexts/StudioDataContext';
+import { useAiOff } from '../hooks/useAiOff';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { authFetch } from '../lib/apiClient';
 import { BOOK_CATEGORIES, type BookCategory } from '../types/studio';
@@ -44,6 +45,7 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
   const [aiGenerated, setAiGenerated] = useState(false);
   // Book summaries need an external AI. While the zero-cost lock is on there is no summary feature, so no button.
   const [summaryAvailable, setSummaryAvailable] = useState(false);
+  const aiOff = useAiOff();
   // Personal library organisation: folders, reading place, per-book export. All stored per user on the server.
   const [rdr, setRdr] = useState<{ folders: Array<{ id: string; name: string }>; bookFolders: Record<string, string>; progress: Record<string, { page: number }> }>({ folders: [], bookFolders: {}, progress: {} });
   const [folderFilter, setFolderFilter] = useState<string>('all');
@@ -184,7 +186,7 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
       formData.append('category', category);
       formData.append('edition', edition.trim() || 'الطبعة الأولى');
       formData.append('volumesCount', String(volumesCount));
-      formData.append('forceOcr', String(forceOcr));
+      formData.append('forceOcr', String(forceOcr && !aiOff));
 
       const res = await authFetch('/api/library/upload', {
         method: 'POST',
@@ -444,11 +446,13 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
             <label className="inline-flex items-center gap-2 cursor-pointer">
               <input
                 type="checkbox"
-                checked={forceOcr}
+                checked={forceOcr && !aiOff}
+                disabled={aiOff}
                 onChange={(e) => setForceOcr(e.target.checked)}
                 className="rounded border-[#E4E6E1]"
               />
               <span>{t('lib_f_ocr')}</span>
+              {aiOff && <span data-testid="lib-ocr-off" className="text-amber-800 dark:text-amber-300">{t('lib_ocr_off')}</span>}
             </label>
 
             <label className="inline-flex items-center gap-2 cursor-pointer">
