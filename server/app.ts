@@ -38,6 +38,7 @@ import {
   loadTenantIndexedBooks,
 } from './libraryStore.ts';
 import { migrateLegacyDataToTenants } from './migration.ts';
+import { DraftError, DraftStore } from './draftStore.ts';
 import { zeroCostStatus, isZeroCostLocked } from './costPolicy.ts';
 import { createRateLimiter, createSharedRateLimiter, createUserRateLimiter, rateLimitHealth, securityHeaders, stripUrlSecrets } from './rateLimit.ts';
 import {
@@ -350,6 +351,45 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   });
 
   // Authenticated tenant quota & storage probe
+  // ---- Drafts (V6.3): per-account, versioned, atomic. See docs/DRAFTS_POLICY.md. Nothing here deletes a draft except the explicit DELETE. ----
+  const drafts = new DraftStore(dataDir);
+  const draftError = (res: express.Response, err: unknown) => {
+    if (err instanceof DraftError) {
+      const status = { BAD_ID: 400, TOO_LARGE: 413, TOO_MANY: 409, CONFLICT: 409, NOT_FOUND: 404, CORRUPT: 500 }[err.code];
+      res.status(status).json({ error: err.message, code: err.code, ...(err.extra ?? {}) });
+      return;
+    }
+    console.error('Draft error:', err);
+    res.status(500).json({ error: 'تعذّر حفظ المسودة.', code: 'DRAFT_FAILED' });
+  };
+  app.get('/api/drafts', security.requireAuth(), (req, res) => {
+    res.json({ drafts: drafts.list(req.auth!.uid) });
+  });
+  app.get('/api/drafts/:id', security.requireAuth(), (req, res) => {
+    try { res.json(drafts.get(req.auth!.uid, String(req.params.id))); } catch (e) { draftError(res, e); }
+  });
+  app.put('/api/drafts/:id', security.requireAuth(), async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { content?: unknown; baseRevision?: unknown };
+      const base = body.baseRevision === null || body.baseRevision === undefined ? null : Number(body.baseRevision);
+      if (base !== null && !Number.isInteger(base)) { res.status(400).json({ error: 'baseRevision must be an integer or null.', code: 'BAD_REQUEST' }); return; }
+      res.json(await drafts.save(req.auth!.uid, String(req.params.id), body.content, base));
+    } catch (e) {
+      if (e instanceof DraftError && e.code === 'CONFLICT') {
+        try { const cur = drafts.get(req.auth!.uid, String(req.params.id)); res.status(409).json({ error: e.message, code: 'CONFLICT', currentRevision: e.extra?.currentRevision, current: cur }); return; } catch { /* fall through */ }
+      }
+      draftError(res, e);
+    }
+  });
+  app.delete('/api/drafts/:id', security.requireAuth(), async (req, res) => {
+    try {
+      if (req.query.confirm !== 'yes') { res.status(400).json({ error: 'Deleting a draft needs explicit confirmation (?confirm=yes).', code: 'CONFIRM_REQUIRED' }); return; }
+      await drafts.remove(req.auth!.uid, String(req.params.id));
+      console.warn(`DRAFT_DELETED by user uid=${req.auth!.uid} id=${String(req.params.id)}`);
+      res.status(204).end();
+    } catch (e) { draftError(res, e); }
+  });
+
   app.get('/api/tenant/quota', security.requireAuth(), (req, res) => {
     const auth = req.auth!;
     const tenant = registry.reconcileTenantUsage(auth.uid) ?? registry.getTenant(auth.uid)!;
