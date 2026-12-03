@@ -7,6 +7,7 @@ import { useStudioData } from '../contexts/StudioDataContext';
 import type { PublishPost } from '../types/studio';
 import { AuthorizedVideo } from './AuthorizedMedia';
 import { SharingPanel } from './SharingPanel';
+import { ShelfPanel } from './ShelfPanel';
 
 interface PublishingViewProps {
   prefillStoryId: string | null;
@@ -445,6 +446,7 @@ export function PublishingView({
         )}
       </section>
       <SharingPanel />
+      <ShelfPanel />
     </div>
   );
 }

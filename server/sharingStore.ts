@@ -17,11 +17,20 @@ export class ShareError extends Error {
   constructor(message: string, readonly status: 400 | 403 | 404 | 409, readonly code: string) { super(message); }
 }
 
-export interface Snapshot { title: string; text: string; references: Array<{ bookTitle: string; author: string; volume?: number }>; verification: string; capturedAt: string }
+export type ShareKind = 'story' | 'book';
+export const BOOK_LICENSES = ['public-domain', 'cc0', 'cc-by', 'cc-by-sa', 'cc-by-nc', 'publisher-open-access', 'permission-granted'] as const;
+/**
+ * A shelf entry is METADATA AND A LINK. The shelf never hosts or copies the book file or its text:
+ * `text` on a book snapshot is only the owner's short description. Where to read or get the book is `readUrl` (https only).
+ */
+export interface BookMeta { author: string; publisher: string; year: number | null; language: string; category: string; source: string; license: (typeof BOOK_LICENSES)[number]; licenseNote: string; readUrl: string }
+export interface Snapshot { title: string; text: string; references: Array<{ bookTitle: string; author: string; volume?: number }>; verification: string; capturedAt: string; book?: BookMeta }
 export interface HistoryEntry { at: string; actorUid: string; actorRole: 'owner' | 'admin' | 'reviewer'; from: ShareState | 'private'; to: ShareState; reason: string }
 export interface Report { id: string; byUid: string; reason: string; at: string; status: 'open' | 'dismissed' | 'upheld' }
 export interface ShareRecord {
   id: string; storyId: string; ownerUid: string; state: ShareState;
+  /** Absent on records made before the shelf existed: those are stories. */
+  kind?: ShareKind;
   snapshot: Snapshot;
   /** Owner confirmed they have the right to share this text (set on every request for review). */
   ownerConfirmedRights: boolean;
@@ -43,6 +52,30 @@ const text = (v: unknown, max: number, what: string, required = false): string =
   return s;
 };
 export const MAX_TEXT = 60_000;
+export const MAX_DESCRIPTION = 2_000;
+
+/** Validates what the owner typed about a book. Throws ShareError. A licence is required: no licence, no shelf. */
+export function cleanBookMeta(raw: unknown): BookMeta {
+  const b = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const license = b.license;
+  if (typeof license !== 'string' || !(BOOK_LICENSES as readonly string[]).includes(license)) throw new ShareError('A valid licence is required.', 400, 'LICENSE_REQUIRED');
+  let year: number | null = null;
+  if (b.year !== undefined && b.year !== null && b.year !== '') { year = Number(b.year); if (!Number.isInteger(year) || year < 0 || year > 2100) throw new ShareError('Year is not valid.', 400, 'BAD_INPUT'); }
+  let readUrl = text(b.readUrl, 500, 'read link');
+  if (readUrl) {
+    let u: URL;
+    try { u = new URL(readUrl); } catch { throw new ShareError('The read link is not a valid URL.', 400, 'BAD_URL'); }
+    if (u.protocol !== 'https:' || u.username || u.password) throw new ShareError('The read link must be an https address without credentials.', 400, 'BAD_URL');
+    const h = u.hostname.toLowerCase();
+    if (h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal') || /^[\d.]+$/.test(h) || h.includes(':') || !h.includes('.')) throw new ShareError('The read link must point to a public website name.', 400, 'BAD_URL');
+    readUrl = u.toString();
+  }
+  return {
+    author: text(b.author, 300, 'author', true), publisher: text(b.publisher, 300, 'publisher'), year,
+    language: text(b.language, 30, 'language', true), category: text(b.category, 100, 'category'),
+    source: text(b.source, 300, 'source', true), license: license as BookMeta['license'], licenseNote: text(b.licenseNote, 500, 'licence note'), readUrl,
+  };
+}
 export const MAX_ACTIVE_PER_OWNER = 200;
 
 export class SharingStore {
@@ -77,7 +110,9 @@ export class SharingStore {
   getForOwner(uid: string, id: string): ShareRecord { const r = this.find(this.read(), id); if (r.ownerUid !== uid) throw new ShareError('Share not found.', 404, 'NOT_FOUND'); return r; }
   listForReview(state?: ShareState): ShareRecord[] { return this.read().records.filter((r) => !state || r.state === state); }
   /** What other users may see: published items only, no owner identity. */
-  listPublished() { return this.read().records.filter((r) => r.state === 'published').map((r) => ({ id: r.id, title: r.snapshot.title, text: r.snapshot.text, references: r.snapshot.references, verification: r.snapshot.verification, publishedAt: r.history[r.history.length - 1].at })); }
+  listPublished() { return this.read().records.filter((r) => r.state === 'published' && (r.kind ?? 'story') === 'story').map((r) => ({ id: r.id, title: r.snapshot.title, text: r.snapshot.text, references: r.snapshot.references, verification: r.snapshot.verification, publishedAt: r.history[r.history.length - 1].at })); }
+  /** The public shelf: published books only. Metadata and a link; never the owner's identity, file or private library. */
+  listPublishedBooks() { return this.read().records.filter((r) => r.state === 'published' && r.kind === 'book').map((r) => ({ id: r.id, title: r.snapshot.title, description: r.snapshot.text, ...r.snapshot.book!, publishedAt: r.history[r.history.length - 1].at })); }
   getPublished(id: string) { return this.listPublished().find((x) => x.id === id) ?? null; }
   openReports(): Array<{ shareId: string; title: string; report: Report }> {
     return this.read().records.flatMap((r) => r.reports.filter((p) => p.status === 'open').map((p) => ({ shareId: r.id, title: r.snapshot.title, report: p })));
@@ -85,15 +120,16 @@ export class SharingStore {
 
   // ---- owner actions ----
   /** Start (or restart after rejection or withdrawal) a share for one of the owner's stories. Takes the snapshot. */
-  async create(ownerUid: string, storyId: string, snap: Omit<Snapshot, 'capturedAt'>): Promise<ShareRecord> {
-    if (!ID_RE.test(storyId)) throw new ShareError('Story id is not valid.', 400, 'BAD_INPUT');
-    const title = text(snap.title, 300, 'title', true); const body = text(snap.text, MAX_TEXT, 'story text', true);
+  async create(ownerUid: string, storyId: string, snap: Omit<Snapshot, 'capturedAt'>, kind: ShareKind = 'story'): Promise<ShareRecord> {
+    if (!ID_RE.test(storyId)) throw new ShareError('Item id is not valid.', 400, 'BAD_INPUT');
+    const title = text(snap.title, 300, 'title', true); const body = kind === 'book' ? text(snap.text, MAX_DESCRIPTION, 'description') : text(snap.text, MAX_TEXT, 'story text', true);
+    const book = kind === 'book' ? cleanBookMeta(snap.book) : undefined;
     return this.mutate((d) => {
-      const open = d.records.find((r) => r.ownerUid === ownerUid && r.storyId === storyId && r.state !== 'rejected' && r.state !== 'withdrawn');
+      const open = d.records.find((r) => r.ownerUid === ownerUid && r.storyId === storyId && (r.kind ?? 'story') === kind && r.state !== 'rejected' && r.state !== 'withdrawn');
       if (open) throw new ShareError('This story already has an active share.', 409, 'ALREADY_ACTIVE');
       if (d.records.filter((r) => r.ownerUid === ownerUid && r.state !== 'withdrawn' && r.state !== 'rejected').length >= MAX_ACTIVE_PER_OWNER) throw new ShareError('Too many active shares.', 409, 'LIMIT');
       const t = now();
-      const r: ShareRecord = { id: newId(), storyId, ownerUid, state: 'draft', snapshot: { title, text: body, references: snap.references.slice(0, 50), verification: snap.verification, capturedAt: t }, ownerConfirmedRights: false, copyrightChecked: false, history: [{ at: t, actorUid: ownerUid, actorRole: 'owner', from: 'private', to: 'draft', reason: 'created' }], reports: [], createdAt: t, updatedAt: t };
+      const r: ShareRecord = { id: newId(), storyId, ownerUid, state: 'draft', ...(kind === 'book' ? { kind } : {}), snapshot: { title, text: body, references: snap.references.slice(0, 50), verification: snap.verification, capturedAt: t, ...(book ? { book } : {}) }, ownerConfirmedRights: false, copyrightChecked: false, history: [{ at: t, actorUid: ownerUid, actorRole: 'owner', from: 'private', to: 'draft', reason: 'created' }], reports: [], createdAt: t, updatedAt: t };
       d.records.push(r); return r;
     });
   }
@@ -104,7 +140,8 @@ export class SharingStore {
     return this.mutate((d) => {
       const r = this.find(d, id); if (r.ownerUid !== ownerUid) throw new ShareError('Share not found.', 404, 'NOT_FOUND');
       if (r.state !== 'draft') throw new ShareError(`Cannot request review from state "${r.state}".`, 409, 'BAD_STATE');
-      r.snapshot = { ...fresh, title: text(fresh.title, 300, 'title', true), text: text(fresh.text, MAX_TEXT, 'story text', true), references: fresh.references.slice(0, 50), capturedAt: now() };
+      const isBook = (r.kind ?? 'story') === 'book';
+      r.snapshot = { ...fresh, title: text(fresh.title, 300, 'title', true), text: isBook ? text(fresh.text, MAX_DESCRIPTION, 'description') : text(fresh.text, MAX_TEXT, 'story text', true), references: fresh.references.slice(0, 50), capturedAt: now(), ...(isBook ? { book: cleanBookMeta(fresh.book) } : {}) };
       r.ownerConfirmedRights = true; r.copyrightChecked = false;
       this.move(r, 'pending_review', ownerUid, 'owner', 'owner requested review'); return r;
     });

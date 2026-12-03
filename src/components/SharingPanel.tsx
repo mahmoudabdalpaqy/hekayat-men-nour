@@ -6,8 +6,8 @@ import { authFetch } from '../lib/apiClient';
 type State = 'draft' | 'pending_review' | 'approved' | 'published' | 'rejected' | 'withdrawn';
 const STATE_KEY: Record<State, MessageKey> = { draft: 'sh_s_draft', pending_review: 'sh_s_pending', approved: 'sh_s_approved', published: 'sh_s_published', rejected: 'sh_s_rejected', withdrawn: 'sh_s_withdrawn' };
 interface Hist { at: string; from: string; to: string; by: string; reason: string }
-interface OwnerShare { id: string; storyId: string; state: State; title: string; verification: string; history: Hist[]; openReports: number }
-interface ReviewShare extends OwnerShare { ownerUid: string; snapshot: { text: string; references: Array<{ bookTitle: string; author: string }> }; ownerConfirmedRights: boolean; reports: Array<{ id: string; reason: string; status: string }> }
+interface OwnerShare { id: string; kind?: string; storyId: string; state: State; title: string; verification: string; history: Hist[]; openReports: number }
+interface ReviewShare extends OwnerShare { ownerUid: string; snapshot: { text: string; references: Array<{ bookTitle: string; author: string }>; book?: { author: string; publisher: string; year: number | null; language: string; license: string; licenseNote: string; source: string; readUrl: string } }; ownerConfirmedRights: boolean; reports: Array<{ id: string; reason: string; status: string }> }
 interface Published { id: string; title: string; text: string; verification: string }
 
 function useApi() {
@@ -63,7 +63,7 @@ export function SharingPanel() {
       </div>
       {msg && <p role="alert" data-testid="sh-msg" className="text-xs text-red-700 dark:text-red-300">{msg}</p>}
       <ul className="space-y-3">
-        {mine.map((s) => {
+        {mine.filter((x) => x.kind !== 'book').map((s) => {
           const c = consent[s.id] ?? { c: false, r: false };
           return (
             <li key={s.id} data-testid="sh-item" className="rounded-lg bg-[#F8F8F6] dark:bg-[#111B18] p-3 space-y-2">
@@ -125,6 +125,13 @@ export function AdminSharingPanel() {
         {live.map((r) => (
           <li key={r.id} data-testid="adm-item" className="rounded-lg bg-[#F8F8F6] dark:bg-[#111B18] p-3 space-y-2">
             <div className="flex justify-between gap-2"><strong>{r.title}</strong><span className="text-xs">{t(STATE_KEY[r.state])}</span></div>
+            {r.kind === 'book' && r.snapshot.book && (
+              <div data-testid="adm-book-meta" className="text-xs space-y-0.5 rounded border border-amber-300 p-2">
+                <div>{r.snapshot.book.author} · {r.snapshot.book.publisher} · {r.snapshot.book.year ?? '—'} · {r.snapshot.book.language}</div>
+                <div>{t(`shf_lic_${r.snapshot.book.license}` as MessageKey)} {r.snapshot.book.licenseNote} · {r.snapshot.book.source}</div>
+                <div dir="ltr">{r.snapshot.book.readUrl || '—'}</div>
+              </div>
+            )}
             <p className="text-xs whitespace-pre-wrap max-h-40 overflow-y-auto">{r.snapshot.text}</p>
             <p className="text-xs">{t('sh_owner_rights')}: {r.ownerConfirmedRights ? '✓' : '—'}</p>
             {r.reports.filter((p) => p.status === 'open').map((p) => (

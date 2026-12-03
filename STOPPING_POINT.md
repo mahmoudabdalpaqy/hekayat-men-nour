@@ -47,3 +47,10 @@ Env: workspace PATH=/usr/bin:/bin:$HOME/node24/bin first (ffmpeg 4.4.2); JDK21 f
 - In the Chrome run "space freed" read 0.00 GB because the fake Ollama deletes no file; real freeing is proven only in the unit test.
 - docs/LOCAL_AI.md: status is detection and recommendation only; no model has answered a prompt; CPU-only assumption, no GPU probe.
 - Gate: npm test 272/272, tsc and lint clean. test:rules not re-run (no rules changes).
+
+## Public book shelf (mandate 8.2) - 7:38 PM
+- Shelf entries are metadata plus an https link. No book file or text is hosted or copied. Gates: owner consent tick, rights tick, reviewer copyright tick, owner presses publish (existing state machine). Licence and source are required; http, IP, localhost and credential links are refused.
+- Proven: shelf.test.ts (4 tests), Chrome run scripts/shelf-browser.mjs (book seeded via real upload form; create disabled without licence/source; http link refused; request disabled with consent only; shelf empty until publish; search by author hit/miss; link rel noopener nofollow; withdraw empties shelf).
+- NOT verified: the server does not check the book exists in the owner's library or that the licence is true (the reviewer is the check). Demo cannot test server-side library reading.
+- NOT built: BookDiscoveryAdapter (mandate 8.3, search of open legal sources).
+- Gate: npm test 276/276, test:rules 86/86, tsc and lint clean.

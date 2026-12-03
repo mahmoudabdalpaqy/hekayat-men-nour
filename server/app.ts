@@ -8,7 +8,7 @@ import express, { type Express } from 'express';
 import { ReaderStore, ReaderError } from './readerStore.ts';
 import { lookupModelSize, pullModel, deleteModel, freeDiskBytes, ollamaModelsDir, ModelError, MAX_MODEL_BYTES } from './ai/localModels.ts';
 import { aiStatus, deviceCapabilities, detectOllama, recommendTier, concurrencyLimit, AI_TIERS } from './ai/AIOrchestrator.ts';
-import { SharingStore, ShareError, SHARE_STATES, type ShareRecord, type ShareState } from './sharingStore.ts';
+import { SharingStore, ShareError, cleanBookMeta, SHARE_STATES, type ShareRecord, type ShareState } from './sharingStore.ts';
 import fs from 'fs';
 import multer from 'multer';
 import { partDiskStorage } from './partStorage.ts';
@@ -871,7 +871,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
     res.status(500).json({ error: 'تعذّر تنفيذ العملية.', code: 'SHARE_FAILED' });
   };
   /** Owner view: the reviewer's reasons are shown; who reported is not. */
-  const ownerView = (r: ShareRecord) => ({ id: r.id, storyId: r.storyId, state: r.state, title: r.snapshot.title, verification: r.snapshot.verification, history: r.history.map((h) => ({ at: h.at, from: h.from, to: h.to, by: h.actorRole, reason: h.reason })), openReports: r.reports.filter((p) => p.status === 'open').length, updatedAt: r.updatedAt });
+  const ownerView = (r: ShareRecord) => ({ id: r.id, kind: r.kind ?? 'story', book: r.snapshot.book, ...(r.kind === 'book' ? { description: r.snapshot.text } : {}), storyId: r.storyId, state: r.state, title: r.snapshot.title, verification: r.snapshot.verification, history: r.history.map((h) => ({ at: h.at, from: h.from, to: h.to, by: h.actorRole, reason: h.reason })), openReports: r.reports.filter((p) => p.status === 'open').length, updatedAt: r.updatedAt });
   const reviewView = (r: ShareRecord) => ({ ...ownerView(r), ownerUid: r.ownerUid, snapshot: r.snapshot, ownerConfirmedRights: r.ownerConfirmedRights, copyrightChecked: r.copyrightChecked, reports: r.reports });
   /**
    * The owner sends the text they want to share. The server does NOT read the story from Firestore: in the local demo the stories
@@ -881,12 +881,12 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   const sharedText = (body: Record<string, unknown>) => {
     const refs = Array.isArray(body.references) ? (body.references as Array<Record<string, unknown>>).slice(0, 50).map((x) => ({ bookTitle: String(x?.bookTitle ?? '').slice(0, 300), author: String(x?.author ?? '').slice(0, 300), ...(typeof x?.volume === 'number' ? { volume: x.volume } : {}) })) : [];
     if (typeof body.title !== 'string' || typeof body.text !== 'string') throw new ShareError('title and text are required.', 400, 'BAD_INPUT');
-    return { title: body.title, text: body.text, references: refs, verification: 'unverified' };
+    return { title: body.title, text: body.text, references: refs, verification: 'unverified', ...(body.kind === 'book' ? { book: cleanBookMeta(body.book) } : {}) };
   };
   const shareId = (req: express.Request) => String(req.params.id);
   app.get('/api/sharing/mine', security.requireAuth(), (req, res) => { res.json({ shares: sharing.listForOwner(req.auth!.uid).map(ownerView) }); });
   app.post('/api/sharing', security.requireAuth(), async (req, res) => {
-    try { const sid = rd(req).storyId; if (typeof sid !== 'string' || !isValidSafeId(sid)) throw new ShareError('Story id is not valid.', 400, 'BAD_INPUT'); res.status(201).json(ownerView(await sharing.create(req.auth!.uid, sid, sharedText(rd(req))))); } catch (e) { shareFail(res, e); }
+    try { const sid = rd(req).storyId; if (typeof sid !== 'string' || !isValidSafeId(sid)) throw new ShareError('Story id is not valid.', 400, 'BAD_INPUT'); res.status(201).json(ownerView(await sharing.create(req.auth!.uid, sid, sharedText(rd(req)), rd(req).kind === 'book' ? 'book' : 'story'))); } catch (e) { shareFail(res, e); }
   });
   app.post('/api/sharing/:id/request-review', security.requireAuth(), async (req, res) => {
     try { res.json(ownerView(await sharing.requestReview(req.auth!.uid, shareId(req), { consent: rd(req).consent, ownsRights: rd(req).ownsRights }, sharedText(rd(req))))); } catch (e) { shareFail(res, e); }
@@ -894,6 +894,8 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   app.post('/api/sharing/:id/publish', security.requireAuth(), async (req, res) => { try { res.json(ownerView(await sharing.publish(req.auth!.uid, shareId(req), rd(req).consent))); } catch (e) { shareFail(res, e); } });
   app.post('/api/sharing/:id/withdraw', security.requireAuth(), async (req, res) => { try { res.json(ownerView(await sharing.withdraw(req.auth!.uid, shareId(req), rd(req).reason))); } catch (e) { shareFail(res, e); } });
   // What other signed-in users can read: published story text and its references only, no owner identity, nothing from any library.
+  app.get('/api/shelf', security.requireAuth(), (_req, res) => { res.json({ books: sharing.listPublishedBooks() }); });
+  app.post('/api/shelf/:id/report', security.requireAuth(), async (req, res) => { try { res.status(201).json(await sharing.report(req.auth!.uid, shareId(req), rd(req).reason)); } catch (e) { shareFail(res, e); } });
   app.get('/api/shared/stories', security.requireAuth(), (_req, res) => { res.json({ stories: sharing.listPublished() }); });
   app.post('/api/shared/stories/:id/report', security.requireAuth(), async (req, res) => { try { res.status(201).json(await sharing.report(req.auth!.uid, shareId(req), rd(req).reason)); } catch (e) { shareFail(res, e); } });
   app.get('/api/admin/sharing', security.requireAuth(), security.requireRole('admin'), (req, res) => {

@@ -1,0 +1,70 @@
+// Real Chrome: reader basics and personal library (demo server :3120): folders, bookmark, note with selected quote, last position, continue reading after reload, per-book export download.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const profile = '/tmp/hk-shelf'; fs.rmSync(profile, { recursive: true, force: true });
+const chrome = spawn('google-chrome', ['--headless=new', '--no-sandbox', '--disable-gpu', '--remote-debugging-port=9398', '--window-size=500,1400', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
+let tabs; for (let i = 0; i < 40; i++) { try { tabs = await (await fetch('http://127.0.0.1:9398/json')).json(); if (tabs.length) break; } catch {} await sleep(250); }
+const ws = new WebSocket(tabs.find((t) => t.type === 'page').webSocketDebuggerUrl); await new Promise((r) => (ws.onopen = r));
+let id = 0; const pend = new Map(); ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && pend.has(d.id)) { pend.get(d.id)(d); pend.delete(d.id); } };
+const send = (method, params = {}) => new Promise((r) => { const i = ++id; pend.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+const ev = async (e) => (await send('Runtime.evaluate', { expression: e, awaitPromise: true, returnByValue: true })).result?.result?.value;
+const click = (t) => ev(`(()=>{const b=[...document.querySelectorAll('button,a')].find(x=>x.textContent.includes(${JSON.stringify(t)}));if(b){b.click();return true}return false})()`);
+const typeInto = async (sel, text) => { await ev(`(()=>{const t=document.querySelector(${JSON.stringify(sel)});t.focus();t.select();})()`); await send('Input.insertText', { text }); };
+
+
+const dl='/tmp/hk-reader-dl'; fs.rmSync(dl,{recursive:true,force:true}); fs.mkdirSync(dl,{recursive:true});
+await send('Page.enable'); await send('Runtime.enable');
+await send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:dl});
+await send('Page.navigate', { url: 'http://localhost:3126/' }); await sleep(3000);
+await click('تسجيل الدخول'); await sleep(2500);
+await click('المكتبة'); await sleep(2500);
+// Seed one book through the real upload form (a 10-page text file made from repeated paragraphs).
+await click('إضافة كتاب جديد'); await sleep(1000);
+const inputs = await ev(`[...document.querySelectorAll('form input')].map((i,n)=>n+':'+i.type+':'+(i.placeholder||i.name||''))`); console.log('form inputs:', JSON.stringify(inputs));
+console.log('ocr-off note:', await ev(`document.querySelector('[data-testid=lib-ocr-off]')?.innerText`), '| force-ocr checkbox disabled:', await ev(`document.querySelectorAll('form input[type=checkbox]')[0].disabled`));
+const doc = await send('DOM.getDocument'); 
+const fileNode = await send('DOM.querySelector',{nodeId:doc.result.root.nodeId, selector:'input[type=file]'});
+await send('DOM.setFileInputFiles',{nodeId:fileNode.result.nodeId, files:['/tmp/testbook.pdf']});
+const texts = await ev(`[...document.querySelectorAll('form input[type=text], form input:not([type])')].map(i=>i.placeholder)`); 
+await ev(`(()=>{const ins=[...document.querySelectorAll('form input[type=text], form input:not([type])')];const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;set.call(ins[0],'كتاب اختبار');ins[0].dispatchEvent(new Event('input',{bubbles:true}));set.call(ins[1],'مؤلف');ins[1].dispatchEvent(new Event('input',{bubbles:true}));})()`);
+await ev(`(()=>{const cs=document.querySelectorAll('form input[type=checkbox]');cs[1].click()})()`);
+await sleep(500); await ev(`document.querySelector('form button[type=submit]').click()`); await sleep(10000);
+console.log('upload msg:', JSON.stringify(await ev(`[...document.querySelectorAll('form [role=alert], form .text-red-700, form p')].map(e=>e.innerText).filter(Boolean).slice(-3)`)));
+const rows = await ev(`document.querySelectorAll('tbody tr').length`); console.log('book rows:', rows);
+if(!rows){ console.log('NO BOOKS in demo library'); chrome.kill(); process.exit(0); }
+await ev(`window.confirm=()=>true`);
+const setSel=(sel,val)=>ev(`(()=>{const s=document.querySelector(${JSON.stringify(sel)});const set=Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set;set.call(s,${JSON.stringify(val)});s.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+const st=()=>ev(`[...document.querySelectorAll('[data-testid=shf-state]')].map(e=>e.innerText).join('|')`);
+const shelfTxt=()=>ev(`document.querySelector('[data-testid=shf-list]').innerText.replace(/\\s+/g,' ')`);
+await click('المنشورات وجدول النشر'); await sleep(3000);
+console.log('shelf panel present:', await ev(`!!document.querySelector('[data-testid=shelf-panel]')`), '| books in picker:', await ev(`document.querySelector('[data-testid=shf-pick]').options.length-1`));
+await setSel('[data-testid=shf-pick]', await ev(`document.querySelector('[data-testid=shf-pick]').options[1].value`)); await sleep(500);
+console.log('create disabled with no licence/source:', await ev(`document.querySelector('[data-testid=shf-create]').disabled`));
+await typeInto('[data-testid=shf-author]','مؤلف تجريبي'); await typeInto('[data-testid=shf-source]','archive.org'); await setSel('[data-testid=shf-license]','public-domain'); await typeInto('[data-testid=shf-url]','http://archive.org/x'); await sleep(300);
+await ev(`document.querySelector('[data-testid=shf-create]').click()`); await sleep(1500);
+console.log('http link refused:', await ev(`document.querySelector('[data-testid=shf-msg]')?.innerText`), '| items:', await ev(`document.querySelectorAll('[data-testid=shf-item]').length`));
+await typeInto('[data-testid=shf-url]','https://archive.org/details/example'); await sleep(300);
+await ev(`document.querySelector('[data-testid=shf-create]').click()`); await sleep(1500);
+console.log('after create:', await st(), '| shelf:', await shelfTxt());
+console.log('request disabled before ticks:', await ev(`document.querySelector('[data-testid=shf-request]').disabled`));
+await ev(`document.querySelector('[data-testid=shf-consent]').click()`); await sleep(200);
+console.log('request disabled with consent only:', await ev(`document.querySelector('[data-testid=shf-request]').disabled`));
+await ev(`document.querySelector('[data-testid=shf-rights]').click()`); await sleep(200);
+await ev(`document.querySelector('[data-testid=shf-request]').click()`); await sleep(1500);
+console.log('after request:', await st(), '| shelf:', await shelfTxt());
+await click('مراقبة المحتوى'); await sleep(3000);
+console.log('admin sees book meta:', await ev(`document.querySelector('[data-testid=adm-book-meta]')?.innerText.replace(/\\s+/g,' ')`));
+await ev(`document.querySelector('[data-testid=adm-copyright]').click()`); await sleep(200);
+await ev(`document.querySelector('[data-testid=adm-approve]').click()`); await sleep(1500);
+await click('المنشورات وجدول النشر'); await sleep(2500);
+console.log('approved:', await st(), '| shelf still empty:', await shelfTxt());
+await ev(`document.querySelector('[data-testid=shf-publish]').click()`); await sleep(1500);
+console.log('published:', await st(), '| shelf:', await shelfTxt());
+await typeInto('[data-testid=shf-search]','لا يوجد'); await sleep(300); console.log('search miss:', await shelfTxt());
+await typeInto('[data-testid=shf-search]','تجريبي'); await sleep(300); console.log('search hit (author):', (await shelfTxt()).slice(0,60));
+console.log('link attrs:', await ev(`(()=>{const a=document.querySelector('[data-testid=shf-book] a');return a&&a.href+' rel='+a.rel+' target='+a.target})()`));
+await ev(`document.querySelector('[data-testid=shf-withdraw]').click()`); await sleep(1500);
+console.log('withdrawn:', await st(), '| shelf:', await shelfTxt());
+await send('Page.captureScreenshot',{}).then(r=>fs.writeFileSync('/tmp/shelf.png',Buffer.from(r.result.data,'base64')));
+ws.close(); chrome.kill(); process.exit(0);
