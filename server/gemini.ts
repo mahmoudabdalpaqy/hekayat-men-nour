@@ -1,5 +1,5 @@
 import { GoogleGenAI, Type } from '@google/genai';
-import { assertExternalAllowed, authorizeExternal, externalAllowed, geminiModelAllowed, recordQuotaExhausted } from './costPolicy.ts';
+import { assertExternalAllowed, authorizeExternal, externalAllowed, geminiModelAllowed, recordQuotaExhausted, isZeroCostLocked } from './costPolicy.ts';
 import { MODELS, MODEL_FALLBACKS } from './models.ts';
 import { enforceVisualPromptPolicy } from './depictionPolicy.ts';
 import { callGroq, groqEnabled, isGroqCompatible } from './groq.ts';
@@ -40,6 +40,8 @@ function testBaseUrl(): string | undefined {
 export function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
+    // Under the zero-cost lock the right message is "switched off", never "add a key": nobody should unlock it.
+    if (isZeroCostLocked()) throw new PublicError('هذه الميزة متوقفة لأن قفل الصفر تكلفة مفعّل في هذا التطبيق، فلا تعمل أي خدمة ذكاء اصطناعي خارجية.');
     throw new PublicError('مفتاح Gemini غير مضبوط، فلا يمكن استخدام الذكاء الاصطناعي. أضف GEMINI_API_KEY في ملف .env ثم أعد تشغيل التطبيق.');
   }
   assertExternalAllowed('gemini'); // ZERO_COST_LOCKED gate, quota breaker and cap: refuses instead of silently calling a billable service
