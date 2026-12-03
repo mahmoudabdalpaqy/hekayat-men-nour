@@ -12,10 +12,14 @@ const TONE: Record<string, string> = {
 type Conflict = { id: string; savedAt: string; content: unknown };
 type Draft = { state: SaveState; notice: string | null; dismissNotice: () => void; conflicts: Conflict[]; adoptConflict: (id: string) => Promise<void>; discardConflict: (id: string) => Promise<void> };
 
+/** Every field of the other copy, not only the strings: numbers, choices, lists. Field names are shown as stored so nothing is hidden. */
+const show = (v: unknown): string => (typeof v === 'string' ? v : JSON.stringify(v));
 const preview = (content: unknown): string[] =>
-  content && typeof content === 'object'
-    ? Object.values(content as Record<string, unknown>).filter((v): v is string => typeof v === 'string' && v.trim().length > 0).map((v) => (v.length > 400 ? `${v.slice(0, 400)}…` : v))
-    : [String(content).slice(0, 400)];
+  content && typeof content === 'object' && !Array.isArray(content)
+    ? Object.entries(content as Record<string, unknown>)
+        .filter(([, v]) => v !== null && v !== undefined && !(typeof v === 'string' && v.trim().length === 0))
+        .map(([k, v]) => { const t = show(v); return `${k}: ${t.length > 400 ? `${t.slice(0, 400)}…` : t}`; })
+    : [show(content).slice(0, 400)];
 
 /** Shown when two different versions of one draft met. The other version's text is shown in full here and stays pinned until the user chooses. */
 function ConflictPanel({ draft }: { draft: Draft }) {
