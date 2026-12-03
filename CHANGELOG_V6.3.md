@@ -1,0 +1,1 @@
+- Gemini zero-cost proof: quota breaker, model allow-list, persistent counter, 6 tests.

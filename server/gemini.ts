@@ -1,5 +1,5 @@
 import { GoogleGenAI, Type } from '@google/genai';
-import { authorizeExternal, externalAllowed } from './costPolicy.ts';
+import { assertExternalAllowed, authorizeExternal, externalAllowed, geminiModelAllowed, recordQuotaExhausted } from './costPolicy.ts';
 import { MODELS, MODEL_FALLBACKS } from './models.ts';
 import { enforceVisualPromptPolicy } from './depictionPolicy.ts';
 import { callGroq, groqEnabled, isGroqCompatible } from './groq.ts';
@@ -7,19 +7,48 @@ import { PublicError } from './publicError.ts';
 import type { BookChunk } from './libraryStore.ts';
 import { normalizeArabic } from './libraryStore.ts';
 
+const QUOTA_RE = /"code":\s*429|RESOURCE_EXHAUSTED|\b429\b/;
+const isQuotaError = (err: unknown) => (err as { status?: number })?.status === 429 || QUOTA_RE.test(String((err as { message?: string })?.message ?? err));
+
+/** Every real request to Gemini goes through here: gate + count + model allow-list, and a 429 stops everything until the next UTC day. */
+async function guardedRequest<T>(model: string, run: () => Promise<T>): Promise<T> {
+  if (!geminiModelAllowed(model)) {
+    throw new PublicError(`الموديل "${model}" غير مدرج في ZERO_COST_GEMINI_MODELS، فلم يُرسل أي طلب. أضف إليه فقط الموديلات التي تأكدت أنها ضمن الطبقة المجانية.`);
+  }
+  authorizeExternal('gemini'); // locked / daily cap / quota breaker: refuses BEFORE the request, and counts it
+  try {
+    return await run();
+  } catch (err) {
+    if (isQuotaError(err)) {
+      recordQuotaExhausted('gemini', String((err as { message?: string })?.message ?? err));
+      assertExternalAllowed('gemini'); // throws the Arabic "free quota is over, stopped until tomorrow" message
+    }
+    throw err;
+  }
+}
+
 let cachedClient: GoogleGenAI | null = null;
+export function resetGeminiClientForTests(): void { cachedClient = null; }
+
+/** Test-only escape hatch: a LOCAL fake server. Any non-loopback host is ignored, so a key can never be sent to another host this way. */
+function testBaseUrl(): string | undefined {
+  const u = process.env.GEMINI_TEST_BASE_URL;
+  if (!u) return undefined;
+  try { const h = new URL(u).hostname; return h === '127.0.0.1' || h === 'localhost' ? u : undefined; } catch { return undefined; }
+}
 
 export function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     throw new PublicError('مفتاح Gemini غير مضبوط، فلا يمكن استخدام الذكاء الاصطناعي. أضف GEMINI_API_KEY في ملف .env ثم أعد تشغيل التطبيق.');
   }
-  authorizeExternal('gemini'); // ZERO_COST_LOCKED gate + daily cap: refuses instead of silently calling a billable service
+  assertExternalAllowed('gemini'); // ZERO_COST_LOCKED gate, quota breaker and cap: refuses instead of silently calling a billable service
   if (!cachedClient) {
     cachedClient = new GoogleGenAI({
       apiKey,
       httpOptions: {
         apiVersion: 'v1beta',
+        ...(testBaseUrl() ? { baseUrl: testBaseUrl() } : {}),
         headers: {
           'User-Agent': 'aistudio-build',
         },
@@ -27,28 +56,35 @@ export function getGeminiClient(): GoogleGenAI {
     });
     const models = cachedClient.models;
     const original = models.generateContent.bind(models);
-    // إعادة محاولة عند الازدحام (503)، وتحويل تلقائي لموديل بديل عند نفاد حصة الموديل (429)
+    const originalEmbed = models.embedContent.bind(models);
+    (models as any).embedContent = (params: any) => guardedRequest(params.model, () => originalEmbed(params));
+    // 503 (busy): retry, each attempt counted. 404 (model missing): next LISTED model. 429 (quota): STOP, no fallback model, no other provider.
     (models as any).generateContent = async (params: any) => {
       const chain: string[] = [params.model, ...MODEL_FALLBACKS.filter((m) => m !== params.model)];
       let lastErr: unknown;
       for (const model of chain) {
+        if (!geminiModelAllowed(model)) continue; // a fallback that is not on the owner's free-tier list is never tried
         for (let attempt = 0; attempt < 3; attempt++) {
           try {
-            return await original({ ...params, model });
+            return await guardedRequest(model, () => original({ ...params, model }));
           } catch (err) {
             lastErr = err;
+            if (err instanceof PublicError) throw err; // gate refusal or quota stop: do not go on
             const msg = String((err as any)?.message ?? err);
             if (/"code":\s*503|UNAVAILABLE/.test(msg)) {
-              await new Promise((r) => setTimeout(r, 2000 * 2 ** attempt));
+              await new Promise((r) => setTimeout(r, Number(process.env.GEMINI_RETRY_BASE_MS ?? 2000) * 2 ** attempt));
               continue;
             }
-            break; // 429 أو 404 أو غيرها: جرّب الموديل التالي
+            break; // 404 or other: next listed model
           }
         }
         // لا نبدّل الموديل في طلبات الصوت لأن البدائل ليست موديلات صوت
         if (params.config?.responseModalities) break;
       }
-      // آخر حل: Groq كمزود نص ثانٍ (نفس الـ prompt ونفس التنقية بعد الاستلام). Gemini يظل الأساسي.
+      if (lastErr === undefined) {
+        throw new PublicError(`الموديل "${params.model}" غير مدرج في ZERO_COST_GEMINI_MODELS، فلم يُرسل أي طلب.`);
+      }
+      // Groq as a second text provider only when the owner allowed it AND it is not a quota stop (quota stops throw above).
       if (groqEnabled() && isGroqCompatible(params)) {
         try {
           const r = await callGroq(params);

@@ -1,4 +1,7 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { PublicError } from './publicError.ts';
+import { writeFileAtomic } from './atomicFile.ts';
 
 /**
  * ZERO_COST_LOCKED: the one central gate every external AI / paid-capable service must pass (mandate 3.2).
@@ -44,9 +47,43 @@ export function allowedExternal(env: NodeJS.ProcessEnv = process.env): Set<strin
 }
 
 const usage = new Map<string, { day: string; count: number; refused: number }>();
+/** Providers whose free quota ran out (HTTP 429 / RESOURCE_EXHAUSTED): no request is sent until `until` (next UTC midnight). */
+const breakers = new Map<string, { until: number; reason: string }>();
+
+// The counters and breakers survive a restart: a crash loop must not reset the day's cap.
+const stateFile = (env: NodeJS.ProcessEnv = process.env) => path.join(env.ZERO_COST_STATE_DIR || path.resolve('data', 'registry'), 'cost-state.json');
+let loadedFrom: string | null = null;
+function loadState(env: NodeJS.ProcessEnv = process.env): void {
+  const f = stateFile(env);
+  if (loadedFrom === f) return;
+  loadedFrom = f;
+  try {
+    const j = JSON.parse(fs.readFileSync(f, 'utf8')) as { usage?: Record<string, { day: string; count: number; refused: number }>; breakers?: Record<string, { until: number; reason: string }> };
+    for (const [k, v] of Object.entries(j.usage ?? {})) if (!usage.has(k)) usage.set(k, v);
+    for (const [k, v] of Object.entries(j.breakers ?? {})) if (!breakers.has(k)) breakers.set(k, v);
+  } catch { /* no state yet, or unreadable: start empty (fail towards counting from zero only for a missing file) */ }
+}
+function saveState(env: NodeJS.ProcessEnv = process.env): void {
+  try { writeFileAtomic(stateFile(env), JSON.stringify({ usage: Object.fromEntries(usage), breakers: Object.fromEntries(breakers) })); } catch (e) { console.warn('cost state not saved:', e instanceof Error ? e.message : e); }
+}
+const nextUtcMidnight = (t: number) => { const d = new Date(t); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1); };
+
+/** Called when the provider answered 429 / RESOURCE_EXHAUSTED. Stops all requests to it until the next UTC day. */
+export function recordQuotaExhausted(id: string, reason: string, opts?: { env?: NodeJS.ProcessEnv; now?: () => number }): void {
+  const now = (opts?.now ?? Date.now)();
+  loadState(opts?.env);
+  breakers.set(id, { until: nextUtcMidnight(now), reason: reason.slice(0, 200) });
+  saveState(opts?.env);
+}
+
+/** Models allowed for Gemini: ONLY the ones the owner listed in ZERO_COST_GEMINI_MODELS after checking they are free-tier. Empty list = none. */
+export function geminiModelAllowed(model: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  const list = (env.ZERO_COST_GEMINI_MODELS ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+  return list.includes(model);
+}
 const utcDay = (t: number) => new Date(t).toISOString().slice(0, 10);
 
-export type Decision = { ok: true } | { ok: false; code: 'UNKNOWN_PROVIDER' | 'ZERO_COST_LOCKED' | 'DAILY_CAP'; message: string };
+export type Decision = { ok: true } | { ok: false; code: 'UNKNOWN_PROVIDER' | 'ZERO_COST_LOCKED' | 'DAILY_CAP' | 'QUOTA_EXHAUSTED'; message: string };
 
 /** Pure check, no side effects: would this provider be allowed right now? */
 export function checkExternal(id: string, opts?: { env?: NodeJS.ProcessEnv; now?: () => number }): Decision {
@@ -58,6 +95,9 @@ export function checkExternal(id: string, opts?: { env?: NodeJS.ProcessEnv; now?
   if (isZeroCostLocked(env) && p.billable !== 'none' && !allowedExternal(env).has(id)) {
     return { ok: false, code: 'ZERO_COST_LOCKED', message: `قفل الصفر تكلفة مفعّل: الخدمة الخارجية "${p.label}" غير مسموح بها. لتفعيلها يجب أن يضيف صاحب التطبيق ${id} صراحةً إلى ZERO_COST_ALLOW_EXTERNAL بعد التأكد أن المفتاح مجاني وأن الفوترة غير مفعّلة.` };
   }
+  loadState(env);
+  const br = breakers.get(id);
+  if (br && now < br.until) return { ok: false, code: 'QUOTA_EXHAUSTED', message: `نفدت الحصة المجانية لخدمة "${p.label}". أوقف التطبيق الطلبات إليها حتى بداية اليوم التالي بتوقيت UTC ولن يحاول مجدداً قبل ذلك. الميزات المحلية (البحث والقراءة والمسودات) تعمل كالمعتاد.` };
   const capRaw = env[`ZERO_COST_DAILY_CAP_${id.toUpperCase()}`];
   const cap = capRaw !== undefined && capRaw !== '' && Number.isFinite(Number(capRaw)) ? Number(capRaw) : p.defaultDailyCap;
   if (cap !== null) {
@@ -75,8 +115,15 @@ export function authorizeExternal(id: string, opts?: { env?: NodeJS.ProcessEnv; 
   const day = utcDay(now);
   let u = usage.get(id);
   if (!u || u.day !== day) { u = { day, count: 0, refused: 0 }; usage.set(id, u); }
-  if (!d.ok) { u.refused += 1; throw new PublicError(d.message); }
+  if (!d.ok) { u.refused += 1; saveState(opts?.env); throw new PublicError(d.message); }
   u.count += 1;
+  saveState(opts?.env);
+}
+
+/** Gate WITHOUT counting (used before building a client). Throws the same user-facing error. */
+export function assertExternalAllowed(id: string, opts?: { env?: NodeJS.ProcessEnv; now?: () => number }): void {
+  const d = checkExternal(id, opts);
+  if (!d.ok) throw new PublicError(d.message);
 }
 
 export function externalAllowed(id: string, opts?: { env?: NodeJS.ProcessEnv; now?: () => number }): boolean {
@@ -98,4 +145,4 @@ export function zeroCostStatus(opts?: { env?: NodeJS.ProcessEnv; now?: () => num
   };
 }
 
-export function resetCostPolicyUsage(): void { usage.clear(); }
+export function resetCostPolicyUsage(): void { usage.clear(); breakers.clear(); loadedFrom = null; }
