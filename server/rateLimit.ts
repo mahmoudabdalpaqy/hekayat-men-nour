@@ -90,25 +90,52 @@ export const securityHeaders: RequestHandler = (_req, res, next) => {
   next();
 };
 
+/** Shared-store health for rate limiting. Read by /readyz and /api/health so an outage is visible, never silent. */
+export const rateLimitHealth = {
+  degraded: false,
+  since: 0,
+  lastError: '',
+  fallbackHits: 0,
+  mark(err: unknown, t = Date.now()) {
+    if (!this.degraded) { this.degraded = true; this.since = t; }
+    this.lastError = (err instanceof Error ? err.message : String(err)).slice(0, 120);
+    this.fallbackHits += 1;
+  },
+  recover() { this.degraded = false; this.since = 0; this.lastError = ''; },
+  reset() { this.recover(); this.fallbackHits = 0; },
+};
+
 /**
- * Rate limit whose counters live in Firestore, so every instance shares one count (the plain limiter above keeps
- * counts per process: N instances would allow N times the limit). Used on the expensive routes only (AI calls,
- * ffmpeg), because each hit is one Firestore write. If Firestore is unreachable the request falls back to the
- * per-process limiter instead of failing, so an outage degrades protection, never availability.
- * Documents are stored in `rateLimits/{bucket}` with an `expireAt` field: add a Firestore TTL policy on `expireAt`
- * (console setting) to purge old windows.
+ * Rate limit whose counters live in Firestore, so every instance shares one count. Used on the expensive routes.
+ * Policy when the shared store fails (V6.3): the request is NOT waved through and NOT counted by a weaker limiter.
+ * It is counted by a local limiter at `fallbackMax` (stricter than `max`), the outage is logged (once a minute),
+ * recorded in `rateLimitHealth` (shown by /readyz), and every response carries `X-RateLimit-Mode: local-fallback`.
+ * Documents are stored in `rateLimits/{bucket}` with an `expireAt` field (Firestore TTL policy on `expireAt`).
  */
 export function createSharedRateLimiter(opts: {
   windowMs: number;
   max: number;
+  /** Per-process ceiling while the shared store is down. Defaults to `max`; the app sets it lower. */
+  fallbackMax?: number;
   scope: string;
   store: { isConfigured(): boolean; incrementDoc(path: string, field: string, delta: number, extra?: Record<string, never>): Promise<number> };
   now?: () => number;
+  log?: (msg: string) => void;
 }): RequestHandler {
-  const local = createRateLimiter({ windowMs: opts.windowMs, max: opts.max, now: opts.now });
   const now = opts.now ?? Date.now;
+  const local = createRateLimiter({ windowMs: opts.windowMs, max: opts.fallbackMax ?? opts.max, now: opts.now });
+  const log = opts.log ?? ((m: string) => console.error(m));
+  let lastLog = 0;
+  const viaLocal: (err?: unknown) => RequestHandler = (err) => (req, res, next) => {
+    res.setHeader('X-RateLimit-Mode', 'local-fallback');
+    if (err !== undefined) {
+      rateLimitHealth.mark(err, now());
+      if (now() - lastLog > 60_000) { lastLog = now(); log(`RATE_LIMIT_DEGRADED scope=${opts.scope}: shared store unreachable, using strict local limit (${opts.fallbackMax ?? opts.max}/${opts.windowMs}ms). ${rateLimitHealth.lastError}`); }
+    }
+    local(req, res, next);
+  };
   return async (req, res, next) => {
-    if (!opts.store.isConfigured()) return local(req, res, next);
+    if (!opts.store.isConfigured()) return viaLocal()(req, res, next);
     try {
       const t = now();
       const windowStart = Math.floor(t / opts.windowMs) * opts.windowMs;
@@ -116,6 +143,7 @@ export function createSharedRateLimiter(opts: {
       const count = await opts.store.incrementDoc(`rateLimits/${opts.scope}_${who}_${windowStart}`, 'count', 1, {
         expireAt: new Date(windowStart + opts.windowMs * 2) as never,
       });
+      rateLimitHealth.recover();
       res.setHeader('X-RateLimit-Limit', String(opts.max));
       res.setHeader('X-RateLimit-Remaining', String(Math.max(0, opts.max - count)));
       if (count > opts.max) {
@@ -125,8 +153,16 @@ export function createSharedRateLimiter(opts: {
         return;
       }
       next();
-    } catch {
-      local(req, res, next);
+    } catch (err) {
+      viaLocal(err)(req, res, next);
     }
   };
+}
+
+/** Per-account limiter for expensive routes: keyed by the authenticated uid, so changing IP does not reset it. */
+export function createUserRateLimiter(opts: { windowMs: number; max: number; now?: () => number }): RequestHandler {
+  return createRateLimiter({
+    ...opts,
+    key: (req) => `u:${(req as unknown as { auth?: { uid?: string } }).auth?.uid ?? req.ip ?? 'unknown'}`,
+  });
 }

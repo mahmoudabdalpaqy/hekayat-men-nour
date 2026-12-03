@@ -38,7 +38,7 @@ import {
   loadTenantIndexedBooks,
 } from './libraryStore.ts';
 import { migrateLegacyDataToTenants } from './migration.ts';
-import { createRateLimiter, createSharedRateLimiter, securityHeaders, stripUrlSecrets } from './rateLimit.ts';
+import { createRateLimiter, createSharedRateLimiter, createUserRateLimiter, rateLimitHealth, securityHeaders, stripUrlSecrets } from './rateLimit.ts';
 import {
   computeQuotaPercentages,
   defaultTenantRegistry,
@@ -154,6 +154,9 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
     if (trustProxySetting === false && (sawForwardedHeaderUntrusted || (process.env.NODE_ENV === 'production' && hostedBehindProxy))) {
       warnings.push('TRUST_PROXY_NOT_SET: a reverse proxy is in front of this app but TRUST_PROXY is not set, so all users share one rate-limit bucket (the proxy IP). Set TRUST_PROXY to the number of proxies in front of the app (1 on Render and Cloud Run). See docs/V5_1_RELEASE_CHECKLIST.md.');
     }
+    if (rateLimitHealth.degraded) {
+      warnings.push('RATE_LIMIT_SHARED_STORE_DEGRADED: the shared rate-limit store (Firestore) is unreachable since ' + new Date(rateLimitHealth.since).toISOString() + '. Expensive routes run on a strict per-process limit. ' + rateLimitHealth.lastError);
+    }
     res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'not_ready', checks, ...(warnings.length ? { warnings } : {}) });
   });
   // Browser CSP violation reports: small, rate-limited, unauthenticated by design (browsers send them without
@@ -179,8 +182,10 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   );
   // General API ceiling per client, plus a tighter one on the routes that call Gemini or run ffmpeg.
   app.use('/api', createRateLimiter({ windowMs: 60_000, max: 600 }));
-  const heavyLimit = createSharedRateLimiter({ windowMs: 60_000, max: 30, scope: 'heavy', store: trustedFs });
-  for (const route of ['/api/library/search', '/api/stories/generate', '/api/studio/scenes', '/api/studio/tts', '/api/studio/export-mp4', '/api/library/timeline', '/api/commons/search', '/api/commons/import', '/api/library/upload', '/api/studio/upload-audio', '/api/stories/verify', /^\/api\/library\/book\/[^/]+\/summarize$/]) {
+  const heavyLimit = createSharedRateLimiter({ windowMs: 60_000, max: 30, fallbackMax: 10, scope: 'heavy', store: trustedFs });
+  const heavyUserLimit = createUserRateLimiter({ windowMs: 60_000, max: 20 });
+  const HEAVY_ROUTES: Array<string | RegExp> = ['/api/library/search', '/api/stories/generate', '/api/studio/scenes', '/api/studio/tts', '/api/studio/export-mp4', '/api/library/timeline', '/api/commons/search', '/api/commons/import', '/api/library/upload', '/api/studio/upload-audio', '/api/stories/verify', /^\/api\/library\/book\/[^/]+\/summarize$/];
+  for (const route of HEAVY_ROUTES) {
     app.use(route, heavyLimit);
   }
 
@@ -192,6 +197,8 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
     // Admins are confirmed against Firestore admins/{uid}, the same source as firestore.rules. Fails closed.
     adminLookup: options?.adminLookup ?? createFirestoreAdminLookup(),
   });
+  // Per-account ceiling on the same expensive routes: changing IP or opening several sessions does not reset it.
+  for (const route of HEAVY_ROUTES) app.use(route, security.requireAuth(), heavyUserLimit);
 
   // Small default body limit; only the MP4 export route (base64 scene frames) needs a large one.
   const smallJson = express.json({ limit: '5mb' });
@@ -317,7 +324,8 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
-      status: 'healthy',
+      status: rateLimitHealth.degraded ? 'degraded' : 'healthy',
+      ...(rateLimitHealth.degraded ? { degraded: ['rate_limit_shared_store'] } : {}),
     });
   });
 

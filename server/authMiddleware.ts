@@ -404,6 +404,7 @@ export function createSecurityMiddleware(options?: {
   function requireAuth(allowSuspended = false) {
     return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
       try {
+        if (req.auth) { next(); return; } // already authenticated earlier in this request (user-keyed limiter)
         req.auth = await authenticateBearer(req, allowSuspended);
         next();
       } catch (err) {
