@@ -1,0 +1,70 @@
+{
+  "name": "hekayat-men-nour",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx server.ts",
+    "start": "NODE_ENV=production tsx server.ts",
+    "test": "EMBEDDING_PROVIDER=none tsx --test server/__tests__/*.test.ts",
+    "build": "vite build",
+    "preview": "vite preview",
+    "clean": "rm -rf dist server.js",
+    "lint": "eslint . --max-warnings 0",
+    "licenses": "npx --yes license-checker-rseidelsohn --production --summary",
+    "test:rules": "npx --yes firebase-tools@15 emulators:exec --only firestore --project demo-hekayat \"tsx --test rules-tests/*.test.ts\"",
+    "pretest": "vite build",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run typecheck && npm run lint",
+    "build:demo": "vite build --mode demo",
+    "demo": "npm run build:demo && DEMO_MODE=1 EMBEDDING_PROVIDER=none PORT=${PORT:-3100} tsx server.ts"
+  },
+  "dependencies": {
+    "@google/genai": "^3.6.1",
+    "@huggingface/transformers": "^4.3.2",
+    "dotenv": "^17.2.3",
+    "express": "^4.21.2",
+    "firebase": "^13.4.0",
+    "lucide-react": "^0.546.0",
+    "mammoth": "^1.13.0",
+    "motion": "^12.23.24",
+    "mp4-muxer": "^5.2.2",
+    "multer": "^2.5.0",
+    "pdfjs-dist": "^6.5.438",
+    "react": "^19.0.1",
+    "react-dom": "^19.0.1",
+    "tsx": "^4.21.0"
+  },
+  "devDependencies": {
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "@firebase/rules-unit-testing": "^5.0.2",
+    "@tailwindcss/vite": "^4.3.3",
+    "@types/express": "^4.17.21",
+    "@types/multer": "^2.3.0",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.1",
+    "autoprefixer": "^10.4.21",
+    "esbuild": "^0.25.0",
+    "eslint": "^10.15.0",
+    "tailwindcss": "^4.3.3",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.0",
+    "vite-plugin-pwa": "^2.0.0",
+    "workbox-core": "^7.4.1",
+    "workbox-expiration": "^7.4.1",
+    "workbox-precaching": "^7.4.1",
+    "workbox-routing": "^7.4.1",
+    "workbox-strategies": "^7.4.1"
+  },
+  "engines": {
+    "node": ">=24.12.0 <25"
+  },
+  "overrides": {
+    "@grpc/grpc-js": "^1.14.7",
+    "workbox-build": {
+      "glob": "^14.0.6"
+    }
+  }
+}

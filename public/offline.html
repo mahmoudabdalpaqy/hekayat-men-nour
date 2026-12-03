@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0D5C46" />
+    <title>حكايات من نور – غير متصل بالإنترنت</title>
+    <style>
+      :root {
+        --bg: #f8f8f6;
+        --surface: #ffffff;
+        --border: #e4e6e1;
+        --text: #14201b;
+        --muted: #4f5e57;
+        --primary: #0d5c46;
+        --primary-hover: #094736;
+        --gold: #c89b3c;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0f1715;
+          --surface: #16211e;
+          --border: #243530;
+          --text: #f1f5f3;
+          --muted: #a3b4ad;
+          --primary: #0d5c46;
+          --primary-hover: #13785c;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background: var(--bg);
+        color: var(--text);
+        font-family: system-ui, -apple-system, 'Segoe UI', Tahoma, Arial, sans-serif;
+      }
+      .card {
+        width: 100%;
+        max-width: 460px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 32px 28px;
+        text-align: center;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.06);
+      }
+      .badge {
+        width: 72px;
+        height: 72px;
+        margin: 0 auto 20px;
+        border-radius: 18px;
+        background: #0d5c46;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      h1 {
+        margin: 0 0 10px;
+        font-size: 22px;
+        font-weight: 700;
+      }
+      p {
+        margin: 0 0 16px;
+        font-size: 14px;
+        line-height: 1.75;
+        color: var(--muted);
+      }
+      .notice {
+        padding: 12px 14px;
+        border-radius: 12px;
+        background: rgba(200, 155, 60, 0.12);
+        border: 1px solid rgba(200, 155, 60, 0.35);
+        font-size: 12.5px;
+        line-height: 1.7;
+        margin-bottom: 22px;
+        color: var(--text);
+      }
+      .actions {
+        display: flex;
+        gap: 10px;
+        justify-content: center;
+        flex-wrap: wrap;
+      }
+      button,
+      a.btn {
+        appearance: none;
+        border: none;
+        border-radius: 12px;
+        padding: 11px 20px;
+        font-size: 13.5px;
+        font-weight: 600;
+        cursor: pointer;
+        text-decoration: none;
+      }
+      .btn-primary {
+        background: var(--primary);
+        color: #ffffff;
+      }
+      .btn-primary:hover {
+        background: var(--primary-hover);
+      }
+      .btn-secondary {
+        background: transparent;
+        color: var(--text);
+        border: 1px solid var(--border);
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="badge" aria-hidden="true">
+        <svg width="42" height="42" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+          <path
+            d="M148 396 V246 C148 184 196 130 256 106 C316 130 364 184 364 246 V396"
+            fill="none"
+            stroke="#E5C88B"
+            stroke-width="24"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+          <path d="M274 176 A74 74 0 1 0 326 302 A58 58 0 1 1 274 176 Z" fill="#E5C88B" />
+          <line x1="126" y1="396" x2="386" y2="396" stroke="#E5C88B" stroke-width="22" stroke-linecap="round" />
+        </svg>
+      </div>
+
+      <h1>لا يوجد اتصال بالإنترنت</h1>
+      <p>
+        يعمل تطبيق <strong>حكايات من نور</strong> حالياً في وضع عدم الاتصال بالإنترنت.
+      </p>
+
+      <div class="notice">
+        حفاظاً على أمن بياناتك وعزل حسابك، تظل عمليات رفع الكتب، البحث الدلالي، التوليد بالذكاء الاصطناعي، التصدير، ولوحة الإدارة متوقفة مؤقتاً حتى عودة الاتصال والتحقق من الجلسة.
+      </div>
+
+      <div class="actions">
+        <button type="button" class="btn-primary" onclick="window.location.reload()">
+          إعادة المحاولة
+        </button>
+        <a href="/" class="btn btn-secondary">
+          العودة لواجهة التطبيق
+        </a>
+      </div>
+    </main>
+  </body>
+</html>

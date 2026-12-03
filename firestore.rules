@@ -1,0 +1,625 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isActiveUser() {
+      return isSignedIn() && (
+        !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('accountStatus', 'active') == 'active'
+      );
+    }
+
+    function isAdmin() {
+      // Single source of truth: the admins/{uid} document. No email is hardcoded here. The first admin
+      // document is created once in the Firebase console (see README). The server reads the same document.
+      return isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isValidTimestamp(val) {
+      return val is timestamp && val == request.time;
+    }
+
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function isBoundedMapList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is map);
+    }
+
+    function isValidQuotaLimits(q) {
+      return q is map
+        && q.keys().hasAll(['maxBooks', 'maxStorageBytes', 'maxStories', 'maxVerifications', 'maxVideoProjects', 'maxExports'])
+        && q.keys().hasOnly(['maxBooks', 'maxStorageBytes', 'maxStories', 'maxVerifications', 'maxVideoProjects', 'maxExports'])
+        && q.maxBooks is int && q.maxBooks >= 1 && q.maxBooks <= 10000
+        && q.maxStorageBytes is int && q.maxStorageBytes >= 1024 && q.maxStorageBytes <= 107374182400
+        && q.maxStories is int && q.maxStories >= 1 && q.maxStories <= 100000
+        && q.maxVerifications is int && q.maxVerifications >= 1 && q.maxVerifications <= 100000
+        && q.maxVideoProjects is int && q.maxVideoProjects >= 1 && q.maxVideoProjects <= 100000
+        && q.maxExports is int && q.maxExports >= 1 && q.maxExports <= 100000;
+    }
+
+    function isValidUsageCounters(u) {
+      return u is map
+        && u.keys().hasAll(['booksCount', 'storageBytes', 'storiesCount', 'verificationsCount', 'videoProjectsCount', 'exportsCount'])
+        && u.keys().hasOnly(['booksCount', 'storageBytes', 'storiesCount', 'verificationsCount', 'videoProjectsCount', 'exportsCount'])
+        && u.booksCount is int && u.booksCount >= 0 && u.booksCount <= 100000
+        && u.storageBytes is int && u.storageBytes >= 0 && u.storageBytes <= 107374182400
+        && u.storiesCount is int && u.storiesCount >= 0 && u.storiesCount <= 1000000
+        && u.verificationsCount is int && u.verificationsCount >= 0 && u.verificationsCount <= 1000000
+        && u.videoProjectsCount is int && u.videoProjectsCount >= 0 && u.videoProjectsCount <= 1000000
+        && u.exportsCount is int && u.exportsCount >= 0 && u.exportsCount <= 1000000;
+    }
+
+    // --- Entity Validation Helpers ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'role', 'accountStatus', 'planTier',
+          'quotaLimits', 'usageCounters', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'photoURL', 'role', 'accountStatus',
+          'planTier', 'quotaLimits', 'usageCounters', 'lastActivityAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.uid == userId
+        && (!('email' in data) || (data.email is string && data.email.size() <= 254))
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.role in ['admin', 'reviewer', 'creator']
+        && data.accountStatus in ['active', 'suspended']
+        && data.planTier in ['free', 'future']
+        && isValidQuotaLimits(data.quotaLimits)
+        && isValidUsageCounters(data.usageCounters)
+        && (!('lastActivityAt' in data) || data.lastActivityAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'fcmToken', 'updatedAt'])
+        && data.uid == userId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && (!('fcmToken' in data) || (data.fcmToken is string && data.fcmToken.size() <= 500))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBook(data, bookId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'author', 'category', 'volumesCount',
+          'language', 'fileName', 'fileType', 'totalPages', 'chunksCount',
+          'ocrUsed', 'copyrightConfirmed', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'author', 'category', 'publisher', 'edition',
+          'publishYear', 'volumesCount', 'language', 'fileName', 'fileType',
+          'fileUrl', 'totalPages', 'chunksCount', 'ocrUsed', 'copyrightConfirmed',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.id == bookId
+        && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 250
+        && data.author is string && data.author.size() >= 1 && data.author.size() <= 200
+        && data.category in [
+          'القرآن الكريم وعلومه', 'كتب التفسير', 'كتب الحديث', 'السيرة النبوية',
+          'قصص الأنبياء', 'سير الصحابة', 'التاريخ الإسلامي', 'الفقه',
+          'العقيدة', 'كتب التراجم والرجال', 'كتب أخرى'
+        ]
+        && (!('publisher' in data) || (data.publisher is string && data.publisher.size() <= 200))
+        && (!('edition' in data) || (data.edition is string && data.edition.size() <= 100))
+        && (!('publishYear' in data) || (data.publishYear is string && data.publishYear.size() <= 20))
+        && data.volumesCount is int && data.volumesCount >= 1 && data.volumesCount <= 100
+        && data.language is string && data.language.size() >= 1 && data.language.size() <= 50
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 255
+        && data.fileType in ['pdf', 'docx', 'txt']
+        && (!('fileUrl' in data) || (data.fileUrl is string && data.fileUrl.size() <= 500))
+        && data.totalPages is int && data.totalPages >= 1 && data.totalPages <= 50000
+        && data.chunksCount is int && data.chunksCount >= 0 && data.chunksCount <= 100000
+        && data.ocrUsed is bool
+        && data.copyrightConfirmed is bool
+        && data.status in ['indexing', 'ready', 'error']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStory(data, storyId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'category', 'originType', 'originalText',
+          'reviewStatus', 'publishStatus', 'verifiedRatio', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'category', 'originType', 'originalText',
+          'revisedText', 'summary', 'coverImage', 'targetDurationSec',
+          'reviewStatus', 'publishStatus', 'verifiedRatio',
+          'verificationEvents', 'needsCorrectionEvents', 'unverifiedEvents',
+          'suggestions', 'references', 'narrationsDifferNote',
+          'approvedBy', 'approvedAt', 'approvedByRole', 'approvedTextHash', 'verifiedTextHash', 'verifiedSourceHash', 'scheduledAt', 'publishedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id == storyId
+        && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 250
+        && data.category in ['السيرة النبوية', 'قصص الصحابة', 'قصص التابعين', 'قصص الأنبياء', 'التاريخ الإسلامي']
+        && data.originType in ['user_submitted', 'ai_generated']
+        && data.originalText is string && data.originalText.size() >= 1 && data.originalText.size() <= 50000
+        && (!('revisedText' in data) || (data.revisedText is string && data.revisedText.size() <= 50000))
+        && (!('summary' in data) || (data.summary is string && data.summary.size() <= 2000))
+        && (!('coverImage' in data) || (data.coverImage is string && data.coverImage.size() <= 500))
+        && (!('targetDurationSec' in data) || (data.targetDurationSec is int && data.targetDurationSec >= 30 && data.targetDurationSec <= 600))
+        && data.reviewStatus in ['draft', 'under_review', 'verified', 'approved', 'rejected']
+        && data.publishStatus in ['draft', 'under_review', 'approved', 'scheduled', 'published']
+        && data.verifiedRatio is number && data.verifiedRatio >= 0 && data.verifiedRatio <= 100
+        && (!('verificationEvents' in data) || isBoundedMapList(data.verificationEvents, 40))
+        && (!('needsCorrectionEvents' in data) || isBoundedStringList(data.needsCorrectionEvents, 40))
+        && (!('unverifiedEvents' in data) || isBoundedStringList(data.unverifiedEvents, 40))
+        && (!('suggestions' in data) || isBoundedStringList(data.suggestions, 20))
+        && (!('references' in data) || isBoundedMapList(data.references, 40))
+        && (!('narrationsDifferNote' in data) || (data.narrationsDifferNote is string && data.narrationsDifferNote.size() <= 3000))
+        && (!('approvedBy' in data) || (data.approvedBy is string && data.approvedBy.size() <= 128))
+        && (!('approvedAt' in data) || (data.approvedAt is string && data.approvedAt.size() <= 64))
+        && (!('scheduledAt' in data) || (data.scheduledAt is string && data.scheduledAt.size() <= 64))
+        && (!('publishedAt' in data) || (data.publishedAt is string && data.publishedAt.size() <= 64))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVideoProject(data, projectId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'storyId', 'title', 'mode', 'aspectRatio',
+          'durationSec', 'quality', 'fontFamily', 'themeColor', 'voiceName',
+          'voiceSpeed', 'detailLevel', 'includeAppLogo', 'includeSourcesOutro',
+          'includeBackgroundAudio', 'scenes', 'exportStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'storyId', 'title', 'mode', 'aspectRatio',
+          'durationSec', 'quality', 'fontFamily', 'themeColor', 'voiceName',
+          'voiceSpeed', 'detailLevel', 'includeAppLogo', 'channelName',
+          'includeSourcesOutro', 'includeBackgroundAudio', 'customAudioUrl',
+          'scenes', 'exportedVideoUrl', 'exportStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.id == projectId
+        && isValidId(data.ownerId)
+        && isValidId(data.storyId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 250
+        && data.mode in ['whiteboard', 'infographic', 'storytelling']
+        && data.aspectRatio in ['16:9', '9:16', '1:1']
+        && data.durationSec is int && data.durationSec >= 30 && data.durationSec <= 600
+        && data.quality in ['720p', '1080p']
+        && data.fontFamily is string && data.fontFamily.size() >= 1 && data.fontFamily.size() <= 80
+        && data.themeColor is string && data.themeColor.size() >= 1 && data.themeColor.size() <= 30
+        && data.voiceName is string && data.voiceName.size() >= 1 && data.voiceName.size() <= 40
+        && data.voiceSpeed is number && data.voiceSpeed >= 0.5 && data.voiceSpeed <= 2.0
+        && data.detailLevel in ['concise', 'balanced', 'detailed']
+        && data.includeAppLogo is bool
+        && (!('channelName' in data) || (data.channelName is string && data.channelName.size() <= 120))
+        && data.includeSourcesOutro is bool
+        && data.includeBackgroundAudio is bool
+        && (!('customAudioUrl' in data) || (data.customAudioUrl is string && data.customAudioUrl.size() <= 500))
+        && isBoundedMapList(data.scenes, 24)
+        && (!('exportedVideoUrl' in data) || (data.exportedVideoUrl is string && data.exportedVideoUrl.size() <= 500))
+        && data.exportStatus in ['draft', 'rendering', 'exported']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPost(data, postId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'storyId', 'title', 'fullText',
+          'reviewStatus', 'publishStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'storyId', 'videoProjectId', 'title',
+          'shortDescription', 'fullText', 'coverImage', 'videoUrl',
+          'references', 'reviewStatus', 'publishStatus', 'scheduledFor',
+          'platforms', 'publishedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.id == postId
+        && isValidId(data.ownerId)
+        && isValidId(data.storyId)
+        && (!('videoProjectId' in data) || (data.videoProjectId is string && data.videoProjectId.size() <= 128))
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 250
+        && (!('shortDescription' in data) || (data.shortDescription is string && data.shortDescription.size() <= 1000))
+        && data.fullText is string && data.fullText.size() >= 1 && data.fullText.size() <= 50000
+        && (!('coverImage' in data) || (data.coverImage is string && data.coverImage.size() <= 500))
+        && (!('videoUrl' in data) || (data.videoUrl is string && data.videoUrl.size() <= 500))
+        && (!('references' in data) || isBoundedMapList(data.references, 40))
+        && data.reviewStatus in ['draft', 'under_review', 'verified', 'approved']
+        && data.publishStatus in ['draft', 'under_review', 'approved', 'scheduled', 'published']
+        && (!('scheduledFor' in data) || (data.scheduledFor is string && data.scheduledFor.size() <= 64))
+        && (!('platforms' in data) || isBoundedStringList(data.platforms, 10))
+        && (!('publishedAt' in data) || (data.publishedAt is string && data.publishedAt.size() <= 64))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data, notifId) {
+      return data.keys().hasAll(['id', 'ownerId', 'type', 'title', 'body', 'read', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'type', 'title', 'body', 'relatedId', 'read', 'dueAt', 'createdAt'])
+        && data.id == notifId
+        && isValidId(data.ownerId)
+        && data.type in ['publish_reminder', 'unreviewed_story', 'unexported_video', 'scheduled_post', 'system']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 1000
+        && (!('relatedId' in data) || (data.relatedId is string && data.relatedId.size() <= 128))
+        && data.read is bool
+        && (!('dueAt' in data) || (data.dueAt is string && data.dueAt.size() <= 64))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSettings(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'defaultVoice', 'defaultAspectRatio', 'reminderFrequency',
+          'weeklyPostTarget', 'browserNotificationsEnabled', 'fcmConfigured', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'channelName', 'defaultVoice', 'defaultAspectRatio',
+          'reminderFrequency', 'reminderTimes', 'reminderDays', 'weeklyPostTarget',
+          'browserNotificationsEnabled', 'fcmConfigured', 'updatedAt'
+        ])
+        && data.ownerId == userId
+        && (!('channelName' in data) || (data.channelName is string && data.channelName.size() <= 120))
+        && data.defaultVoice is string && data.defaultVoice.size() >= 1 && data.defaultVoice.size() <= 40
+        && data.defaultAspectRatio in ['16:9', '9:16', '1:1']
+        && data.reminderFrequency in ['daily', 'three_times_weekly', 'custom_days']
+        && (!('reminderTimes' in data) || isBoundedStringList(data.reminderTimes, 5))
+        && (!('reminderDays' in data) || isBoundedStringList(data.reminderDays, 7))
+        && data.weeklyPostTarget is int && data.weeklyPostTarget >= 1 && data.weeklyPostTarget <= 30
+        && data.browserNotificationsEnabled is bool
+        && data.fcmConfigured is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidActivityLog(data, logId) {
+      return data.keys().hasAll(['id', 'ownerId', 'actorName', 'action', 'targetType', 'aiTokensUsed', 'estimatedCostUsd', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'actorName', 'action', 'targetType', 'targetId', 'details', 'aiTokensUsed', 'estimatedCostUsd', 'createdAt'])
+        && data.id == logId
+        && isValidId(data.ownerId)
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 160
+        && data.targetType in ['book', 'story', 'video', 'post', 'user', 'settings']
+        && (!('targetId' in data) || (data.targetId is string && data.targetId.size() <= 128))
+        && (!('details' in data) || (data.details is string && data.details.size() <= 1000))
+        && data.aiTokensUsed is int && data.aiTokensUsed >= 0 && data.aiTokensUsed <= 10000000
+        && data.estimatedCostUsd is number && data.estimatedCostUsd >= 0 && data.estimatedCostUsd <= 1000
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Admins registry
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isAdmin();
+      // Never writable from clients. Admin documents are created/removed only in the Firebase Console (or
+      // with trusted admin credentials), which bypass these rules.
+      allow create, update, delete: if false;
+    }
+
+    // Users (multi-tenant profiles; quotaLimits, usageCounters, accountStatus, planTier, role strictly server/admin controlled)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isSignedIn()
+        && isValidUserProfile(incoming(), userId)
+        && isValidTimestamp(incoming().createdAt)
+        && isValidTimestamp(incoming().updatedAt)
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().role == 'creator'
+            && incoming().accountStatus == 'active'
+            && incoming().planTier == 'free'
+            && incoming().quotaLimits.maxBooks == 10
+            && incoming().quotaLimits.maxStorageBytes == 52428800
+            && incoming().quotaLimits.maxStories == 25
+            && incoming().quotaLimits.maxVerifications == 50
+            && incoming().quotaLimits.maxVideoProjects == 15
+            && incoming().quotaLimits.maxExports == 20
+            && incoming().usageCounters.booksCount == 0
+            && incoming().usageCounters.storageBytes == 0
+            && incoming().usageCounters.storiesCount == 0
+            && incoming().usageCounters.verificationsCount == 0
+            && incoming().usageCounters.videoProjectsCount == 0
+            && incoming().usageCounters.exportsCount == 0
+          )
+        );
+      allow update: if isValidId(userId)
+        && isSignedIn()
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && isValidTimestamp(incoming().updatedAt)
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'photoURL', 'email', 'role', 'accountStatus',
+            'planTier', 'quotaLimits', 'usageCounters', 'lastActivityAt', 'updatedAt'
+          ])) ||
+          (
+            isOwner(userId)
+            && isActiveUser()
+            && incoming().role == existing().role
+            && (
+              (
+                'quotaLimits' in existing()
+                && incoming().accountStatus == existing().accountStatus
+                && incoming().planTier == existing().planTier
+                && incoming().quotaLimits == existing().quotaLimits
+                && incoming().usageCounters == existing().usageCounters
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'displayName', 'photoURL', 'lastActivityAt', 'updatedAt'
+                ])
+              ) ||
+              (
+                !('quotaLimits' in existing())
+                && incoming().accountStatus == 'active'
+                && incoming().planTier == 'free'
+                && incoming().quotaLimits.maxBooks == 10
+                && incoming().quotaLimits.maxStorageBytes == 52428800
+                && incoming().quotaLimits.maxStories == 25
+                && incoming().quotaLimits.maxVerifications == 50
+                && incoming().quotaLimits.maxVideoProjects == 15
+                && incoming().quotaLimits.maxExports == 20
+                && incoming().usageCounters.booksCount == 0
+                && incoming().usageCounters.storageBytes == 0
+                && incoming().usageCounters.storiesCount == 0
+                && incoming().usageCounters.verificationsCount == 0
+                && incoming().usageCounters.videoProjectsCount == 0
+                && incoming().usageCounters.exportsCount == 0
+              )
+            )
+          )
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow list: if false;
+        allow create, update: if isValidId(userId) && docId == 'info'
+          && ((isOwner(userId) && isActiveUser()) || isAdmin())
+          && isValidUserPrivateInfo(incoming(), userId)
+          && isValidTimestamp(incoming().updatedAt);
+        allow delete: if isValidId(userId) && isAdmin();
+      }
+    }
+
+    // Islamic Library Books (strict tenant ownership + active status required)
+    match /books/{bookId} {
+      allow get: if isValidId(bookId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(bookId)
+        && isActiveUser()
+        && isValidBook(incoming(), bookId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().copyrightConfirmed == true
+        && isValidTimestamp(incoming().createdAt)
+        && isValidTimestamp(incoming().updatedAt);
+      allow update: if isValidId(bookId)
+        && isActiveUser()
+        && isValidBook(incoming(), bookId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && isValidTimestamp(incoming().updatedAt)
+        && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'author', 'category', 'publisher', 'edition', 'publishYear',
+            'volumesCount', 'language', 'totalPages', 'chunksCount', 'ocrUsed',
+            'status', 'updatedAt'
+          ]))
+        );
+      allow delete: if isValidId(bookId) && ((existing().ownerId == request.auth.uid && isActiveUser()) || isAdmin());
+    }
+
+    // Stories & Verification Reports
+    match /stories/{storyId} {
+      allow get: if isValidId(storyId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      // Protected (server-only) fields: reviewStatus, publishStatus, verifiedRatio, verificationEvents,
+      // needsCorrectionEvents, unverifiedEvents, suggestions, references, narrationsDifferNote,
+      // approvedBy, approvedAt, approvedByRole, approvedTextHash, scheduledAt, publishedAt.
+      // Clients (owner, reviewer or admin) can never write them. The server writes them with its own
+      // credentials (server/storyApproval.ts), which bypass these rules, after checking the caller's role.
+      allow create: if isValidId(storyId)
+        && isActiveUser()
+        && isValidStory(incoming(), storyId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().reviewStatus == 'draft'
+        && incoming().publishStatus == 'draft'
+        && incoming().verifiedRatio == 0
+        && !incoming().keys().hasAny([
+          'verificationEvents', 'needsCorrectionEvents', 'unverifiedEvents', 'suggestions', 'references',
+          'narrationsDifferNote', 'approvedBy', 'approvedAt', 'approvedByRole', 'approvedTextHash', 'verifiedTextHash', 'verifiedSourceHash',
+          'scheduledAt', 'publishedAt'
+        ])
+        && isValidTimestamp(incoming().createdAt)
+        && isValidTimestamp(incoming().updatedAt);
+      allow update: if isValidId(storyId)
+        && isActiveUser()
+        && isValidStory(incoming(), storyId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().originType == existing().originType
+        && incoming().createdAt == existing().createdAt
+        && isValidTimestamp(incoming().updatedAt)
+        && existing().ownerId == request.auth.uid
+        && existing().reviewStatus != 'approved'
+        && !(existing().publishStatus in ['approved', 'scheduled', 'published'])
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'category', 'originalText', 'revisedText', 'summary',
+          'coverImage', 'targetDurationSec', 'updatedAt'
+        ]);
+      allow delete: if isValidId(storyId) && ((existing().ownerId == request.auth.uid && isActiveUser()) || isAdmin());
+    }
+
+    // Approval audit trail: written only by the server (admin credentials). Clients can read their own
+    // story's records (admin: all) but can never create, change or delete one.
+    match /storyApprovals/{recordId} {
+      allow get: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create, update, delete: if false;
+    }
+
+    // Video Projects
+    match /videoProjects/{projectId} {
+      allow get: if isValidId(projectId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(projectId)
+        && isActiveUser()
+        && isValidVideoProject(incoming(), projectId)
+        && incoming().ownerId == request.auth.uid
+        && isValidTimestamp(incoming().createdAt)
+        && isValidTimestamp(incoming().updatedAt)
+        && exists(/databases/$(database)/documents/stories/$(incoming().storyId))
+        && (
+          get(/databases/$(database)/documents/stories/$(incoming().storyId)).data.ownerId == request.auth.uid ||
+          isAdmin()
+        );
+      allow update: if isValidId(projectId)
+        && isActiveUser()
+        && isValidVideoProject(incoming(), projectId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().storyId == existing().storyId
+        && incoming().createdAt == existing().createdAt
+        && isValidTimestamp(incoming().updatedAt)
+        && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'mode', 'aspectRatio', 'durationSec', 'quality',
+              'fontFamily', 'themeColor', 'voiceName', 'voiceSpeed',
+              'detailLevel', 'includeAppLogo', 'channelName',
+              'includeSourcesOutro', 'includeBackgroundAudio',
+              'customAudioUrl', 'scenes', 'updatedAt'
+            ]) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'exportedVideoUrl', 'exportStatus', 'updatedAt'
+            ])
+          ))
+        );
+      allow delete: if isValidId(projectId) && ((existing().ownerId == request.auth.uid && isActiveUser()) || isAdmin());
+    }
+
+    // Publishing Center Posts
+    match /posts/{postId} {
+      allow get: if isValidId(postId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(postId)
+        && isActiveUser()
+        && isValidPost(incoming(), postId)
+        && incoming().ownerId == request.auth.uid
+        && isValidTimestamp(incoming().createdAt)
+        && isValidTimestamp(incoming().updatedAt)
+        && exists(/databases/$(database)/documents/stories/$(incoming().storyId))
+        && (
+          !(incoming().publishStatus in ['scheduled', 'published']) ||
+          (
+            incoming().reviewStatus == 'approved' &&
+            get(/databases/$(database)/documents/stories/$(incoming().storyId)).data.reviewStatus == 'approved'
+          )
+        )
+        && (
+          get(/databases/$(database)/documents/stories/$(incoming().storyId)).data.ownerId == request.auth.uid ||
+          isAdmin()
+        );
+      allow update: if isValidId(postId)
+        && isActiveUser()
+        && isValidPost(incoming(), postId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().storyId == existing().storyId
+        && incoming().createdAt == existing().createdAt
+        && isValidTimestamp(incoming().updatedAt)
+        && (
+          !(incoming().publishStatus in ['scheduled', 'published']) ||
+          (
+            incoming().reviewStatus == 'approved' &&
+            get(/databases/$(database)/documents/stories/$(existing().storyId)).data.reviewStatus == 'approved'
+          )
+        )
+        && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid && existing().publishStatus != 'published' && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'shortDescription', 'fullText', 'coverImage', 'videoUrl',
+              'videoProjectId', 'references', 'reviewStatus', 'publishStatus',
+              'scheduledFor', 'platforms', 'publishedAt', 'updatedAt'
+            ])
+          ))
+        );
+      allow delete: if isValidId(postId) && ((existing().ownerId == request.auth.uid && isActiveUser()) || isAdmin());
+    }
+
+    // Notifications & Reminders
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(notificationId)
+        && isActiveUser()
+        && isValidNotification(incoming(), notificationId)
+        && incoming().ownerId == request.auth.uid
+        && isValidTimestamp(incoming().createdAt);
+      allow update: if isValidId(notificationId)
+        && isActiveUser()
+        && isValidNotification(incoming(), notificationId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && (isAdmin() || (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['read'])));
+      allow delete: if isValidId(notificationId) && ((existing().ownerId == request.auth.uid && isActiveUser()) || isAdmin());
+    }
+
+    // User Settings
+    match /settings/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(userId)
+        && ((isOwner(userId) && isActiveUser()) || isAdmin())
+        && isValidSettings(incoming(), userId)
+        && isValidTimestamp(incoming().updatedAt);
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Activity & AI Usage Logs (Append-only)
+    match /activityLogs/{logId} {
+      allow get: if isValidId(logId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(logId)
+        && isActiveUser()
+        && isValidActivityLog(incoming(), logId)
+        && incoming().ownerId == request.auth.uid
+        && isValidTimestamp(incoming().createdAt);
+      allow update, delete: if false;
+    }
+  }
+}

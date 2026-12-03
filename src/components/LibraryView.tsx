@@ -1,0 +1,732 @@
+import { useI18n } from '../i18n';
+import React, { useEffect, useState } from 'react';
+import { BookOpen, ExternalLink, FileUp, Loader2, Search, Trash2 } from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
+import { useStudioData } from '../contexts/StudioDataContext';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { authFetch } from '../lib/apiClient';
+import { BOOK_CATEGORIES, type BookCategory } from '../types/studio';
+
+interface RagMatch {
+  chunkId: string;
+  bookId: string;
+  bookTitle: string;
+  author: string;
+  category: string;
+  edition: string;
+  volumeNumber: number;
+  pdfPageNumber: number;
+  printedPageNumber: string | null;
+  fileUrl: string;
+  originalText: string;
+  score: number;
+}
+
+interface LibraryViewProps {
+  onOpenPage: (bookId: string, pageNum: number) => void;
+}
+
+export function LibraryView({ onOpenPage }: LibraryViewProps) {
+  const { t } = useI18n();
+  const { user } = useAuth();
+  const isOnline = useOnlineStatus();
+  const { books, addBookRecord, deleteBookRecord, logActivity } = useStudioData();
+
+  // Search state
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchCategory, setSearchCategory] = useState<string>('الكل');
+  const [searching, setSearching] = useState(false);
+  const [searchSummary, setSearchSummary] = useState<string | null>(null);
+  const [insufficientEvidence, setInsufficientEvidence] = useState(false);
+  const [searchResults, setSearchResults] = useState<RagMatch[]>([]);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [summarizingId, setSummarizingId] = useState<string | null>(null);
+  const [bookSummary, setBookSummary] = useState<{ title: string; text: string; truncated: boolean; insufficient: boolean } | null>(null);
+
+  const [starterBooks, setStarterBooks] = useState<
+    Array<{ bookId: string; title: string; author: string; totalPages: number; ready: boolean; sourceName: string; sourceUrl: string; licence: string }>
+  >([]);
+  useEffect(() => {
+    if (!user) return;
+    authFetch('/api/library/starter')
+      .then((r) => (r.ok ? r.json() : { books: [] }))
+      .then((d) => setStarterBooks(d.books ?? []))
+      .catch(() => setStarterBooks([]));
+  }, [user]);
+
+  const [timelineTopic, setTimelineTopic] = useState('');
+  const [timelineBusy, setTimelineBusy] = useState(false);
+  const [timelineEvents, setTimelineEvents] = useState<
+    Array<{ yearText: string; yearHijri: number | null; event: string; quote: string; bookTitle: string; page: number; bookId: string }> | null
+  >(null);
+  const buildTimeline = async () => {
+    if (!timelineTopic.trim()) return;
+    setTimelineBusy(true);
+    setTimelineEvents(null);
+    setSearchError(null);
+    try {
+      const res = await authFetch('/api/library/timeline', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ topic: timelineTopic.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || t('lib_err_timeline'));
+      setTimelineEvents(data.events ?? []);
+    } catch (err) {
+      setSearchError(err instanceof Error ? err.message : t('lib_err_timeline'));
+    } finally {
+      setTimelineBusy(false);
+    }
+  };
+
+  const summarizeBook = async (bookId: string, bookTitle: string) => {
+    setSummarizingId(bookId);
+    setBookSummary(null);
+    setSearchError(null);
+    try {
+      const res = await authFetch(`/api/library/book/${bookId}/summarize`, { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || t('lib_err_summary'));
+      setBookSummary({
+        title: bookTitle,
+        text: data.summary,
+        truncated: Boolean(data.truncated),
+        insufficient: Boolean(data.hasInsufficientEvidence),
+      });
+    } catch (err) {
+      setSearchError(err instanceof Error ? err.message : t('lib_err_summary'));
+    } finally {
+      setSummarizingId(null);
+    }
+  };
+
+  // Upload form state
+  const [showUploadForm, setShowUploadForm] = useState(false);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [title, setTitle] = useState('');
+  const [author, setAuthor] = useState('');
+  const [category, setCategory] = useState<BookCategory>('السيرة النبوية');
+  const [publisher, setPublisher] = useState('');
+  const [edition, setEdition] = useState('');
+  const [publishYear, setPublishYear] = useState('');
+  const [volumesCount, setVolumesCount] = useState(1);
+  const [language, setLanguage] = useState('العربية');
+  const [forceOcr, setForceOcr] = useState(false);
+  const [copyrightConfirmed, setCopyrightConfirmed] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+
+  const handleUpload = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    if (!selectedFile) {
+      setUploadError(t('lib_err_nofile'));
+      return;
+    }
+    if (!copyrightConfirmed) {
+      setUploadError(t('lib_err_rights'));
+      return;
+    }
+
+    setUploading(true);
+    setUploadError(null);
+
+    const bookId = `book_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    try {
+      const formData = new FormData();
+      formData.append('file', selectedFile);
+      formData.append('bookId', bookId);
+      formData.append('title', title.trim());
+      formData.append('author', author.trim());
+      formData.append('category', category);
+      formData.append('edition', edition.trim() || 'الطبعة الأولى');
+      formData.append('volumesCount', String(volumesCount));
+      formData.append('forceOcr', String(forceOcr));
+
+      const res = await authFetch('/api/library/upload', {
+        method: 'POST',
+        body: formData,
+      });
+
+      const payload = (await res.json()) as {
+        error?: string;
+        fileUrl: string;
+        fileType: 'pdf' | 'docx' | 'txt';
+        totalPages: number;
+        chunksCount: number;
+        ocrUsed: boolean;
+        usage?: { tokensUsed: number; estimatedCostUsd: number };
+      };
+
+      if (!res.ok) {
+        throw new Error(payload.error || t('lib_err_upload'));
+      }
+
+      await addBookRecord({
+        id: bookId,
+        ownerId: user.uid,
+        title: title.trim(),
+        author: author.trim(),
+        category,
+        publisher: publisher.trim() || undefined,
+        edition: edition.trim() || 'الطبعة الأولى',
+        publishYear: publishYear.trim() || undefined,
+        volumesCount,
+        language: language.trim() || 'العربية',
+        fileName: selectedFile.name,
+        fileType: payload.fileType,
+        fileUrl: payload.fileUrl,
+        totalPages: payload.totalPages,
+        chunksCount: payload.chunksCount,
+        ocrUsed: payload.ocrUsed,
+        copyrightConfirmed: true,
+        status: 'ready',
+      });
+
+      await logActivity({
+        action: `إضافة وفهرسة كتاب: ${title.trim()}`,
+        targetType: 'book',
+        targetId: bookId,
+        details: `${payload.totalPages} صفحة · ${payload.chunksCount} مقطع دلالي${payload.ocrUsed ? ' · معالجة OCR' : ''}`,
+        aiTokensUsed: payload.usage?.tokensUsed ?? 0,
+        estimatedCostUsd: payload.usage?.estimatedCostUsd ?? 0,
+      });
+
+      // Reset form
+      setSelectedFile(null);
+      setTitle('');
+      setAuthor('');
+      setPublisher('');
+      setEdition('');
+      setPublishYear('');
+      setVolumesCount(1);
+      setForceOcr(false);
+      setCopyrightConfirmed(false);
+      setShowUploadForm(false);
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : t('lib_err_upload2'));
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!searchQuery.trim() || !user) return;
+    setSearching(true);
+    setSearchError(null);
+
+    try {
+      const res = await authFetch('/api/library/search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query: searchQuery.trim(),
+          category: searchCategory,
+        }),
+      });
+      const data = (await res.json()) as {
+        error?: string;
+        results: RagMatch[];
+        summary: string;
+        hasInsufficientEvidence: boolean;
+        usage?: { tokensUsed: number; estimatedCostUsd: number };
+      };
+      if (!res.ok) throw new Error(data.error || t('lib_err_search'));
+
+      setSearchResults(data.results || []);
+      setSearchSummary(data.summary);
+      setInsufficientEvidence(Boolean(data.hasInsufficientEvidence));
+
+      if (data.usage?.tokensUsed) {
+        await logActivity({
+          action: `بحث ذكي في المكتبة: ${searchQuery.trim().slice(0, 60)}`,
+          targetType: 'book',
+          details: `${data.results.length} نتيجة مطابقة`,
+          aiTokensUsed: data.usage.tokensUsed,
+          estimatedCostUsd: data.usage.estimatedCostUsd,
+        });
+      }
+    } catch (err) {
+      setSearchError(err instanceof Error ? err.message : t('lib_err_search2'));
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  return (
+    <div className="space-y-8">
+      {/* Header Actions */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="text-2xl font-bold text-[#14201B] dark:text-[#F1F5F3]">{t('lib_title')}</h2>
+          <p className="text-sm text-[#4F5E57] dark:text-[#A3B4AD]">
+            {t('lib_intro')}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowUploadForm((prev) => !prev)}
+          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#0D5C46] hover:bg-[#094736] text-white text-sm font-medium transition-colors whitespace-nowrap cursor-pointer"
+        >
+          <FileUp className="w-4 h-4" />
+          <span>{showUploadForm ? t('lib_close_form') : t('lib_add_book')}</span>
+        </button>
+      </div>
+
+      {/* Upload Book Form */}
+      {showUploadForm && (
+        <form
+          onSubmit={handleUpload}
+          className="bg-white dark:bg-[#16211E] border border-[#E4E6E1] dark:border-[#243530] rounded-xl p-6 space-y-5"
+        >
+          <div className="border-b border-[#E4E6E1] dark:border-[#243530] pb-3">
+            <h3 className="text-lg font-bold text-[#14201B] dark:text-[#F1F5F3]">{t('lib_form_title')}</h3>
+            <p className="text-xs text-[#5E6D66] dark:text-[#98ABA3]">
+              {t('lib_form_hint')}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <label className="space-y-1.5 text-xs">
+              <span className="font-medium block">{t('lib_f_title')}</span>
+              <input
+                type="text"
+                required
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder={t('lib_ph_title')}
+                className="w-full px-3 py-2 rounded-lg border border-[#E4E6E1] dark:border-[#243530] bg-[#F8F8F6] dark:bg-[#111B18] text-sm"
+              />
+            </label>
+
+            <label className="space-y-1.5 text-xs">
+              <span className="font-medium block">{t('lib_f_author')}</span>
+              <input
+                type="text"
+                required
+                value={author}
+                onChange={(e) => setAuthor(e.target.value)}
+                placeholder={t('lib_ph_author')}
+                className="w-full px-3 py-2 rounded-lg border border-[#E4E6E1] dark:border-[#243530] bg-[#F8F8F6] dark:bg-[#111B18] text-sm"
+              />
+            </label>
+
+            <label className="space-y-1.5 text-xs">
+              <span className="font-medium block">{t('lib_f_category')}</span>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value as BookCategory)}
+                className="w-full px-3 py-2 rounded-lg border border-[#E4E6E1] dark:border-[#243530] bg-[#F8F8F6] dark:bg-[#111B18] text-sm"
+              >
+                {BOOK_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="space-y-1.5 text-xs">
+              <span className="font-medium block">{t('lib_f_publisher')}</span>
+              <input
+                type="text"
+                value={publisher}
+                onChange={(e) => setPublisher(e.target.value)}
+                placeholder={t('lib_ph_publisher')}
+                className="w-full px-3 py-2 rounded-lg border border-[#E4E6E1] dark:border-[#243530] bg-[#F8F8F6] dark:bg-[#111B18] text-sm"
+              />
+            </label>
+
+            <label className="space-y-1.5 text-xs">
+              <span className="font-medium block">{t('lib_f_edition')}</span>
+              <input
+                type="text"
+                value={edition}
+                onChange={(e) => setEdition(e.target.value)}
+                placeholder={t('lib_ph_edition')}
+                className="w-full px-3 py-2 rounded-lg border border-[#E4E6E1] dark:border-[#243530] bg-[#F8F8F6] dark:bg-[#111B18] text-sm"
+              />
+            </label>
+
+            <label className="space-y-1.5 text-xs">
+              <span className="font-medium block">{t('lib_f_year')}</span>
+              <input
+                type="text"
+                value={publishYear}
+                onChange={(e) => setPublishYear(e.target.value)}
+                placeholder={t('lib_ph_year')}
+                className="w-full px-3 py-2 rounded-lg border border-[#E4E6E1] dark:border-[#243530] bg-[#F8F8F6] dark:bg-[#111B18] text-sm"
+              />
+            </label>
+
+            <label className="space-y-1.5 text-xs">
+              <span className="font-medium block">{t('lib_f_volumes')}</span>
+              <input
+                type="number"
+                min={1}
+                max={100}
+                value={volumesCount}
+                onChange={(e) => setVolumesCount(Math.max(1, parseInt(e.target.value || '1', 10)))}
+                className="w-full px-3 py-2 rounded-lg border border-[#E4E6E1] dark:border-[#243530] bg-[#F8F8F6] dark:bg-[#111B18] text-sm tabular-nums"
+              />
+            </label>
+
+            <label className="space-y-1.5 text-xs">
+              <span className="font-medium block">{t('lib_f_language')}</span>
+              <input
+                type="text"
+                value={language}
+                onChange={(e) => setLanguage(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg border border-[#E4E6E1] dark:border-[#243530] bg-[#F8F8F6] dark:bg-[#111B18] text-sm"
+              />
+            </label>
+
+            <label className="space-y-1.5 text-xs">
+              <span className="font-medium block">{t('lib_f_file')}</span>
+              <input
+                type="file"
+                required
+                accept=".pdf,.docx,.doc,.txt"
+                onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
+                className="w-full px-3 py-1.5 rounded-lg border border-[#E4E6E1] dark:border-[#243530] bg-[#F8F8F6] dark:bg-[#111B18] text-xs"
+              />
+            </label>
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center gap-4 text-xs pt-2">
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={forceOcr}
+                onChange={(e) => setForceOcr(e.target.checked)}
+                className="rounded border-[#E4E6E1]"
+              />
+              <span>{t('lib_f_ocr')}</span>
+            </label>
+
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={copyrightConfirmed}
+                onChange={(e) => setCopyrightConfirmed(e.target.checked)}
+                className="rounded border-[#E4E6E1]"
+              />
+              <span>{t('lib_f_rights')}</span>
+            </label>
+          </div>
+
+          {uploadError && (
+            <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+              {uploadError}
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-3">
+            <button
+              type="button"
+              onClick={() => setShowUploadForm(false)}
+              className="px-4 py-2 rounded-lg border border-[#E4E6E1] dark:border-[#243530] text-xs font-medium cursor-pointer"
+            >
+              {t('cancel')}
+            </button>
+            <button
+              type="submit"
+              disabled={uploading || !isOnline}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#0D5C46] hover:bg-[#094736] text-white text-xs font-medium disabled:opacity-60 cursor-pointer"
+            >
+              {uploading && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>
+                {!isOnline
+                  ? t('needs_online')
+                  : uploading
+                  ? t('lib_indexing')
+                  : t('lib_upload_btn')}
+              </span>
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Semantic RAG Search */}
+      <section className="bg-white dark:bg-[#16211E] border border-[#E4E6E1] dark:border-[#243530] rounded-xl p-6 space-y-5">
+        <div className="space-y-1">
+          <h3 className="text-lg font-bold text-[#14201B] dark:text-[#F1F5F3]">{t('lib_search_title')}</h3>
+          <p className="text-xs text-[#5E6D66] dark:text-[#98ABA3]">
+            {t('lib_search_hint')}
+          </p>
+        </div>
+
+        <form onSubmit={handleSearch} className="flex flex-col md:flex-row gap-3">
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={t('lib_search_ph')}
+            className="flex-1 px-4 py-2.5 rounded-lg border border-[#E4E6E1] dark:border-[#243530] bg-[#F8F8F6] dark:bg-[#111B18] text-sm"
+          />
+          <select aria-label={t('lib_f_category')}
+            value={searchCategory}
+            onChange={(e) => setSearchCategory(e.target.value)}
+            className="px-3 py-2.5 rounded-lg border border-[#E4E6E1] dark:border-[#243530] bg-[#F8F8F6] dark:bg-[#111B18] text-sm"
+          >
+            <option value="الكل">{t('lib_all_cats')}</option>
+            {BOOK_CATEGORIES.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+          <button
+            type="submit"
+            disabled={searching || !isOnline}
+            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-[#0D5C46] hover:bg-[#094736] text-white text-sm font-medium disabled:opacity-60 whitespace-nowrap cursor-pointer"
+          >
+            {searching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+            <span>{!isOnline ? t('available_online') : searching ? t('searching') : t('lib_semantic')}</span>
+          </button>
+        </form>
+
+        {searchError && (
+          <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+            {searchError}
+          </div>
+        )}
+
+        {searchSummary && (
+          <div className="space-y-4 pt-2 border-t border-[#E4E6E1] dark:border-[#243530]">
+            <div
+              className={`p-4 rounded-xl border ${
+                insufficientEvidence
+                  ? 'bg-amber-50/70 dark:bg-amber-950/20 border-amber-200 dark:border-amber-900'
+                  : 'bg-[#F8F8F6] dark:bg-[#111B18] border-[#E4E6E1] dark:border-[#243530]'
+              } space-y-1.5`}
+            >
+              <p className="text-xs font-semibold text-[#8C651D] dark:text-[#E5C88B]">
+                {t('lib_ai_summary')}
+              </p>
+              <p className="text-sm leading-relaxed text-[#14201B] dark:text-[#F1F5F3]">{searchSummary}</p>
+            </div>
+
+            {searchResults.length > 0 && (
+              <div className="space-y-3">
+                <h4 className="text-sm font-bold text-[#14201B] dark:text-[#F1F5F3]">
+                  {t('lib_orig_texts',{n: searchResults.length})}
+                </h4>
+                {searchResults.map((item) => (
+                  <div
+                    key={item.chunkId}
+                    className="p-4 rounded-xl border border-[#E4E6E1] dark:border-[#243530] bg-[#FCFBF8] dark:bg-[#121C19] space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5E6D66] dark:text-[#98ABA3]">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <strong className="text-sm text-[#14201B] dark:text-[#F1F5F3]">{item.bookTitle}</strong>
+                        <span aria-hidden="true">·</span>
+                        <span>{item.author}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{item.edition}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="tabular-nums">{t('lib_volume',{n: item.volumeNumber})}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="tabular-nums">{t('lib_pdf_page',{n: item.pdfPageNumber})}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="tabular-nums">
+                          {t('lib_printed_page')}: {item.printedPageNumber || t('unverified')}
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => onOpenPage(item.bookId, item.pdfPageNumber)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#0D5C46]/30 text-[#0D5C46] dark:text-[#34D399] hover:bg-[#0D5C46]/10 font-medium cursor-pointer"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>{t('lib_open_page')}</span>
+                      </button>
+                    </div>
+                    <p className="text-base font-display leading-loose text-[#14201B] dark:text-[#E6ECE9]">
+                      «{item.originalText}»
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Books Catalog */}
+      <section className="bg-white dark:bg-[#16211E] border border-[#E4E6E1] dark:border-[#243530] rounded-xl overflow-hidden">
+        <div className="px-6 py-4 border-b border-[#E4E6E1] dark:border-[#243530] flex items-center justify-between">
+          <h3 className="text-lg font-bold text-[#14201B] dark:text-[#F1F5F3]">{t('lib_index')}</h3>
+          <span className="text-xs text-[#5E6D66] tabular-nums">{t('dash_sub_books',{n: books.length})}</span>
+        </div>
+
+        {books.length === 0 ? (
+          <div className="py-14 px-6 text-center space-y-3">
+            <BookOpen className="w-9 h-9 mx-auto text-[#5E6D66] opacity-40" />
+            <p className="text-sm font-medium text-[#14201B] dark:text-[#F1F5F3]">{t('lib_empty')}</p>
+            <p className="text-xs text-[#5E6D66] dark:text-[#98ABA3]">
+              {t('lib_empty_hint')}
+            </p>
+            <button
+              type="button"
+              onClick={() => setShowUploadForm(true)}
+              className="px-4 py-2 rounded-lg bg-[#0D5C46] text-white text-xs font-medium cursor-pointer"
+            >
+              {t('lib_add_now')}
+            </button>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-start text-sm">
+              <thead className="bg-[#F8F8F6] dark:bg-[#111B18] text-xs text-[#5E6D66] dark:text-[#98ABA3] border-b border-[#E4E6E1] dark:border-[#243530]">
+                <tr>
+                  <th className="py-3 px-4 font-medium">{t('lib_th_book')}</th>
+                  <th className="py-3 px-4 font-medium">{t('lib_th_category')}</th>
+                  <th className="py-3 px-4 font-medium">{t('lib_th_edition')}</th>
+                  <th className="py-3 px-4 font-medium">{t('lib_th_pages')}</th>
+                  <th className="py-3 px-4 font-medium">{t('lib_th_actions')}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E4E6E1] dark:divide-[#243530]">
+                {books.map((book) => (
+                  <tr key={book.id} className="hover:bg-[#F8F8F6]/70 dark:hover:bg-[#111B18]/60">
+                    <td className="py-3 px-4">
+                      <p className="font-semibold text-[#14201B] dark:text-[#F1F5F3]">{book.title}</p>
+                      <p className="text-xs text-[#5E6D66] dark:text-[#98ABA3]">
+                        {book.author} · {book.fileType.toUpperCase()}
+                        {book.ocrUsed ? ' · OCR' : ''}
+                      </p>
+                    </td>
+                    <td className="py-3 px-4 text-xs text-[#4F5E57] dark:text-[#A3B4AD]">{book.category}</td>
+                    <td className="py-3 px-4 text-xs text-[#4F5E57] dark:text-[#A3B4AD]">
+                      {book.edition || t('unspecified')} · <span className="tabular-nums">{book.volumesCount}</span> {t('lib_vol_abbr')}
+                    </td>
+                    <td className="py-3 px-4 text-xs font-mono tabular-nums text-[#4F5E57] dark:text-[#A3B4AD]">
+                      {t('lib_pages_chunks',{p: book.totalPages, c: book.chunksCount})}
+                    </td>
+                    <td className="py-3 px-4">
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onOpenPage(book.id, 1)}
+                          className="text-xs font-medium text-[#0D5C46] dark:text-[#34D399] hover:underline cursor-pointer"
+                        >
+                          {t('lib_browse')}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={summarizingId === book.id}
+                          onClick={() => void summarizeBook(book.id, book.title)}
+                          className="text-xs font-medium text-[#0D5C46] dark:text-[#34D399] hover:underline cursor-pointer disabled:opacity-50"
+                        >
+                          {summarizingId === book.id ? t('summarizing') : t('lib_summarize')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteBookRecord(book.id)}
+                          className="p-1.5 rounded text-[#5E6D66] hover:text-red-600 cursor-pointer"
+                          title={t('lib_delete')}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <div className="mt-6 rounded-lg border border-[#E4E6E1] p-4 dark:border-[#243530]">
+          <p className="mb-2 font-bold">{t('lib_timeline')}</p>
+          <div className="flex flex-wrap gap-2">
+            <input
+              value={timelineTopic}
+              onChange={(e) => setTimelineTopic(e.target.value)}
+              placeholder={t('lib_timeline_ph')}
+              className="min-w-[220px] flex-1 rounded border border-[#E4E6E1] bg-transparent px-3 py-2 text-sm dark:border-[#243530]"
+            />
+            <button
+              type="button"
+              disabled={timelineBusy || !timelineTopic.trim()}
+              onClick={() => void buildTimeline()}
+              className="rounded bg-[#0D5C46] px-4 py-2 text-sm text-white disabled:opacity-50 cursor-pointer"
+            >
+              {timelineBusy ? t('extracting') : t('lib_timeline_btn')}
+            </button>
+          </div>
+          {timelineEvents && timelineEvents.length === 0 && (
+            <p className="mt-3 text-sm opacity-80">{t('lib_timeline_none')}</p>
+          )}
+          {timelineEvents && timelineEvents.length > 0 && (
+            <ol className="mt-3 space-y-3 border-e-2 border-[#0D5C46] ps-4 text-sm">
+              {timelineEvents.map((e, i) => (
+                <li key={i}>
+                  <p className="font-bold text-[#B48327]">{e.yearText}</p>
+                  <p>{e.event}</p>
+                  <p className="text-xs opacity-70">«{e.quote}»</p>
+                  <button
+                    type="button"
+                    onClick={() => onOpenPage(e.bookId, e.page)}
+                    className="text-xs font-medium text-[#0D5C46] dark:text-[#34D399] hover:underline cursor-pointer"
+                  >
+                    {e.bookTitle} · {t('lib_page_abbr')} {e.page}
+                  </button>
+                </li>
+              ))}
+            </ol>
+          )}
+          <p className="mt-2 text-xs opacity-70">{t('lib_timeline_note')}</p>
+        </div>
+        {starterBooks.length > 0 && (
+          <div className="mt-6 rounded-lg border border-[#E4E6E1] p-4 dark:border-[#243530]">
+            <p className="mb-1 font-bold">{t('lib_starter')}</p>
+            <p className="mb-3 text-xs leading-6 opacity-80">
+              {t('lib_starter_src')}
+            </p>
+            <ul className="space-y-2 text-sm">
+              {starterBooks.map((b) => (
+                <li key={b.bookId} className="flex flex-wrap items-center gap-3">
+                  <span className="font-medium">{b.title}</span>
+                  <span className="text-xs opacity-70">{b.author} · {b.totalPages} {t('lib_page_abbr')}</span>
+                  <button
+                    type="button"
+                    disabled={!b.ready}
+                    onClick={() => onOpenPage(b.bookId, 1)}
+                    className="text-xs font-medium text-[#0D5C46] dark:text-[#34D399] hover:underline cursor-pointer disabled:opacity-50"
+                  >
+                    {t('browse')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!b.ready || summarizingId === b.bookId}
+                    onClick={() => void summarizeBook(b.bookId, b.title)}
+                    className="text-xs font-medium text-[#0D5C46] dark:text-[#34D399] hover:underline cursor-pointer disabled:opacity-50"
+                  >
+                    {summarizingId === b.bookId ? t('summarizing') : t('summarize_short')}
+                  </button>
+                  <a href={b.sourceUrl} target="_blank" rel="noreferrer" className="text-xs underline opacity-70" title={b.licence}>
+                    {t('lib_source_license')}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {bookSummary && (
+          <div className="mt-4 rounded-lg border border-[#E4E6E1] p-4 text-sm leading-7 dark:border-[#243530]">
+            <p className="mb-1 font-bold">{t('lib_summary_of')}: {bookSummary.title}</p>
+            <p className="whitespace-pre-wrap">{bookSummary.text}</p>
+            {bookSummary.truncated && (
+              <p className="mt-2 text-xs text-amber-700">{t('lib_summary_partial')}</p>
+            )}
+            <p className="mt-2 text-xs opacity-70">{t('lib_summary_note')}</p>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

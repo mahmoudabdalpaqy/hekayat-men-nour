@@ -1,0 +1,6 @@
+{
+  "name": "حكايات من نور – Hekayat Men Nour",
+  "description": "استوديو ذكاء اصطناعي إسلامي متكامل للمكتبة الإسلامية الذكية، تحقيق وتوثيق القصص من مصادرها، وإنتاج الفيديوهات والإنفوجرافيك والنشر المجدول.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

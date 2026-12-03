@@ -1,0 +1,1909 @@
+import { publicMessage } from './publicError.ts';
+import { checkAudioName, checkBookName, inspectAudioFile, inspectBookFile, UploadRejected } from './uploadInspect.ts';
+import express, { type Express } from 'express';
+import fs from 'fs';
+import multer from 'multer';
+import path from 'path';
+import { importCommonsImage, searchCommons } from './commons.ts';
+import { extractGroundedTimeline } from './timeline.ts';
+import { listStarterBooks } from './starterLibrary.ts';
+import {
+  createFirestoreAdminLookup,
+  createSecurityMiddleware,
+  type AdminLookupFn,
+  isValidSafeId,
+  streamMediaFileWithRange,
+  type TokenVerifierFn,
+} from './authMiddleware.ts';
+import {
+  generateArabicSpeechWav,
+  generateGroundedStory,
+  generateStoryboardScenes,
+  splitStoryIntoEvents,
+  summarizeBookGrounded,
+  synthesizeRagAnswer,
+  verifyEventsAgainstEvidence,
+} from './gemini.ts';
+import {
+  deleteIndexedBook,
+  getBookIndex,
+  embedTenantBooksInBackground,
+  STARTER_OWNER_ID,
+  getBookPageContent,
+  getStorageStats,
+  hybridSearchLibrary,
+  indexUploadedBook,
+  loadTenantIndexedBooks,
+} from './libraryStore.ts';
+import { migrateLegacyDataToTenants } from './migration.ts';
+import { createRateLimiter, createSharedRateLimiter, securityHeaders, stripUrlSecrets } from './rateLimit.ts';
+import {
+  computeQuotaPercentages,
+  defaultTenantRegistry,
+  QuotaExceededError,
+  ensureTenantDirectories,
+  type AccountStatus,
+  type MediaCategory,
+  type PlanTier,
+  type QuotaReservation,
+  type TenantQuotaLimits,
+  type TenantRegistryStore,
+  type TenantRole,
+} from './tenantRegistry.ts';
+import { registerQuranRoutes } from './quran.ts';
+import { parseTrustProxy } from './runtimeConfig.ts';
+import { createTrustedFirestore, FirestoreUnavailableError, type TrustedFirestore } from './firestoreServer.ts';
+import { ApprovalError, applyReviewDecision, loadStoryForVerification, saveVerificationResult } from './storyApproval.ts';
+import { createScanGuard, ScanGuardError, type ScanGuard } from './scanGuard.ts';
+import { ImageApprovalError, inspectImageDataUrl, scanAndApprove, verifyApproval, type ImageScanner } from './imageApproval.ts';
+import { TenantMirror } from './registryMirror.ts';
+import { exportScenesToMp4, sweepStaleRenderDirs, validateExportParams, withExportSlot } from './videoExporter.ts';
+
+export interface CreateApiAppOptions {
+  registry?: TenantRegistryStore;
+  verifyToken?: TokenVerifierFn;
+  skipAutoMigration?: boolean;
+  adminLookup?: AdminLookupFn;
+  /** Trusted server-side Firestore access (story verification/approval writes). Defaults to env-configured. */
+  trustedFirestore?: TrustedFirestore;
+  /** Image depiction scanner. Defaults to the Gemini vision check (fail closed). Tests of other flows may inject one. */
+  imageScanner?: ImageScanner;
+  scanGuard?: ScanGuard;
+  /** Override of the TRUST_PROXY environment setting (tests). */
+  trustProxy?: number | false;
+}
+
+export function createApiApp(options?: CreateApiAppOptions): Express {
+  const app = express();
+  const registry = options?.registry ?? defaultTenantRegistry;
+  const dataDir = registry.getDataDir();
+  const trustedFs = options?.trustedFirestore ?? createTrustedFirestore();
+  // Phase 1 of the registry migration: best-effort dual-write of tenant profiles. JSON stays the source of truth.
+  if (process.env.REGISTRY_DUAL_WRITE === '1') {
+    if (trustedFs.isConfigured()) registry.setMirror(new TenantMirror(trustedFs));
+    else console.warn('REGISTRY_DUAL_WRITE=1 ignored: trusted Firestore has no credentials.');
+  }
+  const respondApprovalError = (res: express.Response, err: unknown): boolean => {
+    if (err instanceof ApprovalError) {
+      res.status(err.status).json({ error: err.message, code: err.code });
+      return true;
+    }
+    if (err instanceof FirestoreUnavailableError) {
+      res.status(503).json({ error: err.message, code: 'APPROVAL_BACKEND_NOT_CONFIGURED' });
+      return true;
+    }
+    return false;
+  };
+
+  if (!options?.skipAutoMigration) {
+    try {
+      const swept = sweepStaleRenderDirs(dataDir);
+      if (swept > 0) console.log(`Removed ${swept} stale render folder(s).`);
+    } catch (sweepErr) {
+      console.warn('Stale render sweep failed:', sweepErr);
+    }
+    try {
+      const migReport = migrateLegacyDataToTenants({ dataDir, registry });
+      if (migReport.migratedBooks > 0 || migReport.migratedMedia > 0 || migReport.quarantinedFiles.length > 0) {
+        console.info('Tenant storage migration report:', migReport);
+      }
+    } catch (err) {
+      console.error('Legacy data migration warning:', err);
+    }
+  }
+
+  // Proxy headers (X-Forwarded-For) are ignored unless TRUST_PROXY is a hop count of 1 to 5. Off by default.
+  const trustProxySetting = options?.trustProxy !== undefined ? options.trustProxy : parseTrustProxy();
+  app.set('trust proxy', trustProxySetting);
+  // Remember whether a forwarding header ever arrived while proxy headers are NOT trusted: that means a proxy sits in
+  // front of the app and every user is being rate-limited under the proxy's single IP. /readyz reports it.
+  let sawForwardedHeaderUntrusted = false;
+  app.use((req, _res, next) => {
+    if (trustProxySetting === false && req.headers['x-forwarded-for']) sawForwardedHeaderUntrusted = true;
+    next();
+  });
+  app.use(securityHeaders);
+
+  // Liveness: the process is up (no dependencies). Readiness: it can serve (data folder writable, built UI present
+  // in production). Neither leaks configuration; both are cheap and unauthenticated for host health checks.
+  app.get('/healthz', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ status: 'ok' });
+  });
+  app.get('/readyz', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const checks: Record<string, boolean> = { dataDirWritable: false, uiBuilt: true };
+    try {
+      const probe = path.join(dataDir, `.ready-${process.pid}`);
+      fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(probe, 'ok');
+      fs.rmSync(probe, { force: true });
+      checks.dataDirWritable = true;
+    } catch {
+      checks.dataDirWritable = false;
+    }
+    if (process.env.NODE_ENV === 'production') {
+      checks.uiBuilt = fs.existsSync(path.resolve(process.cwd(), 'dist', 'index.html'));
+    }
+    const ready = Object.values(checks).every(Boolean);
+    // Warnings never fail readiness (the app still serves) but tell the operator what to fix.
+    const warnings: string[] = [];
+    const hostedBehindProxy = !!(process.env.RENDER || process.env.K_SERVICE || process.env.FLY_APP_NAME);
+    if (trustProxySetting === false && (sawForwardedHeaderUntrusted || (process.env.NODE_ENV === 'production' && hostedBehindProxy))) {
+      warnings.push('TRUST_PROXY_NOT_SET: a reverse proxy is in front of this app but TRUST_PROXY is not set, so all users share one rate-limit bucket (the proxy IP). Set TRUST_PROXY to the number of proxies in front of the app (1 on Render and Cloud Run). See docs/V5_1_RELEASE_CHECKLIST.md.');
+    }
+    res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'not_ready', checks, ...(warnings.length ? { warnings } : {}) });
+  });
+  // Browser CSP violation reports: small, rate-limited, unauthenticated by design (browsers send them without
+  // credentials). Only directive and source host are logged; query strings (media tickets) are stripped.
+  app.post(
+    '/api/csp-report',
+    createRateLimiter({ windowMs: 60_000, max: 30 }),
+    express.json({ type: ['application/csp-report', 'application/reports+json', 'application/json'], limit: '8kb' }),
+    (req, res) => {
+      const raw = req.body as Record<string, unknown> | Array<Record<string, unknown>> | undefined;
+      const first = Array.isArray(raw) ? raw[0]?.body : (raw?.['csp-report'] ?? raw);
+      const r = (first ?? {}) as Record<string, unknown>;
+      console.warn(
+        'CSP violation:',
+        stripUrlSecrets(r['violated-directive'] ?? r.effectiveDirective),
+        'blocked:',
+        stripUrlSecrets(r['blocked-uri'] ?? r.blockedURL),
+        'page:',
+        stripUrlSecrets(r['document-uri'] ?? r.documentURL)
+      );
+      res.status(204).end();
+    }
+  );
+  // General API ceiling per client, plus a tighter one on the routes that call Gemini or run ffmpeg.
+  app.use('/api', createRateLimiter({ windowMs: 60_000, max: 600 }));
+  const heavyLimit = createSharedRateLimiter({ windowMs: 60_000, max: 30, scope: 'heavy', store: trustedFs });
+  for (const route of ['/api/library/search', '/api/stories/generate', '/api/studio/scenes', '/api/studio/tts', '/api/studio/export-mp4', '/api/library/timeline', '/api/commons/search', '/api/commons/import', '/api/library/upload', '/api/studio/upload-audio', '/api/stories/verify', /^\/api\/library\/book\/[^/]+\/summarize$/]) {
+    app.use(route, heavyLimit);
+  }
+
+  app.use('/api/studio/approve-frame', createRateLimiter({ windowMs: 60_000, max: 120 }));
+
+  const security = createSecurityMiddleware({
+    registry,
+    verifyToken: options?.verifyToken,
+    // Admins are confirmed against Firestore admins/{uid}, the same source as firestore.rules. Fails closed.
+    adminLookup: options?.adminLookup ?? createFirestoreAdminLookup(),
+  });
+
+  // Small default body limit; only the MP4 export route (base64 scene frames) needs a large one.
+  const smallJson = express.json({ limit: '5mb' });
+  const largeJson = express.json({ limit: '50mb' });
+  const frameJson = express.json({ limit: '12mb' });
+  app.use((req, res, next) =>
+    (req.path === '/api/studio/export-mp4' ? largeJson : req.path === '/api/studio/approve-frame' ? frameJson : smallJson)(req, res, next)
+  );
+  app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+
+  // Defense-in-depth: never cache authenticated API payloads or tenant-isolated media files
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Vary', 'Authorization');
+    next();
+  });
+
+  app.use('/media', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, private');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Vary', 'Authorization');
+    next();
+  });
+
+  const bookUpload = multer({
+    storage: multer.diskStorage({
+      destination: (req, _file, cb) => {
+        try {
+          const dirs = registry.getTenantDirs(req.auth!.uid);
+          cb(null, dirs.books);
+        } catch (err) {
+          cb(err as Error, '');
+        }
+      },
+      filename: (_req, file, cb) => {
+        // The extension was already validated by fileFilter; never store a name chosen by the client.
+        const ext = checkBookName(file.originalname);
+        cb(null, `book_${Date.now()}_${Math.random().toString(36).slice(2, 8)}${ext}`);
+      },
+    }),
+    fileFilter: (_req, file, cb) => {
+      try {
+        checkBookName(file.originalname);
+        cb(null, true);
+      } catch (e) {
+        cb(e as Error);
+      }
+    },
+    limits: { fileSize: 50 * 1024 * 1024, files: 1 },
+  });
+
+  const audioUpload = multer({
+    storage: multer.diskStorage({
+      destination: (req, _file, cb) => {
+        try {
+          const dirs = registry.getTenantDirs(req.auth!.uid);
+          cb(null, dirs.audio);
+        } catch (err) {
+          cb(err as Error, '');
+        }
+      },
+      filename: (_req, file, cb) => {
+        const ext = checkAudioName(file.originalname);
+        cb(null, `custom_audio_${Date.now()}_${Math.random().toString(36).slice(2, 8)}${ext}`);
+      },
+    }),
+    fileFilter: (_req, file, cb) => {
+      try {
+        checkAudioName(file.originalname);
+        cb(null, true);
+      } catch (e) {
+        cb(e as Error);
+      }
+    },
+    limits: { fileSize: 30 * 1024 * 1024, files: 1 },
+  });
+
+  /**
+   * Runs before multer, so an oversize or over-quota upload is refused from the Content-Length header without
+   * writing the body to disk. (The atomic quota reservation after the upload stays the authority.)
+   */
+  const uploadPreflight = (maxBytes: number): express.RequestHandler => (req, res, next) => {
+    const len = Number(req.headers['content-length']);
+    if (Number.isFinite(len) && len > maxBytes + 1024 * 1024) {
+      res.status(413).json({ error: `حجم الملف أكبر من المسموح (${Math.round(maxBytes / (1024 * 1024))} MB).`, code: 'FILE_TOO_LARGE' });
+      return;
+    }
+    try {
+      if (req.auth?.uid && Number.isFinite(len)) registry.checkStorageHeadroom(req.auth.uid, len);
+    } catch (e) {
+      if (e instanceof QuotaExceededError) {
+        res.status(429).json({ error: e.message, code: e.code, metric: e.metric, limit: e.limit, current: e.current });
+        return;
+      }
+      console.error('Upload preflight error:', e);
+    }
+    next();
+  };
+  /** Turns multer and name-check errors into clear 4xx answers instead of a 500. */
+  const runUpload = (mw: express.RequestHandler): express.RequestHandler => (req, res, next) => {
+    mw(req, res, (err?: unknown) => {
+      if (!err) return next();
+      if (err instanceof UploadRejected) {
+        res.status(err.status).json({ error: err.message, code: err.code });
+        return;
+      }
+      const code = (err as { code?: string }).code;
+      if (code === 'LIMIT_FILE_SIZE') {
+        res.status(413).json({ error: 'حجم الملف أكبر من المسموح.', code: 'FILE_TOO_LARGE' });
+        return;
+      }
+      if (typeof code === 'string' && code.startsWith('LIMIT_')) {
+        res.status(400).json({ error: 'طلب الرفع غير صالح.', code });
+        return;
+      }
+      console.error('Upload error:', err);
+      res.status(500).json({ error: 'تعذر رفع الملف.' });
+    });
+  };
+
+  // Public minimal liveness probe
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      status: 'healthy',
+    });
+  });
+
+  // Authenticated session probe (includes tenant quotas & usage counters; allows suspended callers to read status)
+  app.get('/api/auth/session', security.requireAuth(true), (req, res) => {
+    const auth = req.auth!;
+    const tenant = registry.reconcileTenantUsage(auth.uid) ?? registry.getTenant(auth.uid);
+    res.json({
+      uid: auth.uid,
+      email: auth.email,
+      displayName: auth.displayName,
+      role: auth.role,
+      accountStatus: auth.accountStatus,
+      planTier: tenant?.planTier || 'free',
+      quotaLimits: tenant?.quotaLimits,
+      usageCounters: tenant?.usageCounters,
+      createdAt: tenant?.createdAt,
+      lastActivityAt: tenant?.lastActivityAt,
+    });
+  });
+
+  // Authenticated tenant quota & storage probe
+  app.get('/api/tenant/quota', security.requireAuth(), (req, res) => {
+    const auth = req.auth!;
+    const tenant = registry.reconcileTenantUsage(auth.uid) ?? registry.getTenant(auth.uid)!;
+    const diskUsage = registry.computeTenantDiskUsage(auth.uid);
+    res.json({
+      uid: auth.uid,
+      planTier: tenant.planTier,
+      accountStatus: tenant.accountStatus,
+      quotaLimits: tenant.quotaLimits,
+      usageCounters: tenant.usageCounters,
+      diskUsage,
+    });
+  });
+
+  // Protected self-profile endpoint: rejects attempts to self-modify role, accountStatus, planTier, quotaLimits, or usageCounters
+  app.patch('/api/tenant/profile', security.requireAuth(), (req, res) => {
+    const auth = req.auth!;
+    const body = (req.body || {}) as Record<string, unknown>;
+    const forbiddenFields = ['role', 'accountStatus', 'planTier', 'quotaLimits', 'usageCounters', 'uid'];
+    const attemptedForbidden = forbiddenFields.filter((f) => f in body);
+    if (attemptedForbidden.length > 0) {
+      res.status(403).json({
+        error: 'ممنوع تعديل الصلاحيات أو حالة الحساب أو حدود الاستخدام من حساب العميل.',
+        forbiddenFields: attemptedForbidden,
+      });
+      return;
+    }
+
+    const displayName = typeof body.displayName === 'string' ? body.displayName.trim() : '';
+    if (!displayName || displayName.length > 120) {
+      res.status(400).json({ error: 'الاسم المعروض غير صالح.' });
+      return;
+    }
+
+    const updated = registry.resolveOrCreateTenant({
+      uid: auth.uid,
+      email: auth.email,
+      emailVerified: auth.emailVerified,
+      displayName,
+    });
+    res.json({ ok: true, displayName: updated.displayName });
+  });
+
+  // Storage stats (ALWAYS scoped strictly to authenticated caller's own workspace — even for admin!)
+  app.get('/api/storage/stats', security.requireAuth(), (req, res) => {
+    const auth = req.auth!;
+    registry.reconcileTenantUsage(auth.uid);
+    res.json(getStorageStats(auth.uid, dataDir));
+  });
+
+  // Issue short-lived HMAC-signed bound ticket for protected media streaming
+  app.post('/api/media/ticket', security.requireAuth(), (req, res) => {
+    const auth = req.auth!;
+    const { mediaUrl } = req.body as { mediaUrl?: string };
+    if (!mediaUrl || typeof mediaUrl !== 'string') {
+      res.status(400).json({ error: 'مسار الملف مطلوب.' });
+      return;
+    }
+    const parsed = security.parseMediaUrlParts(mediaUrl);
+    if (!parsed) {
+      res.status(400).json({ error: 'صيغة مسار الوسائط غير صالحة.' });
+      return;
+    }
+    if (!security.assertMediaOwnership(parsed.mediaType, parsed.fileName, auth)) {
+      res.status(403).json({ error: 'لا تملك صلاحية الوصول إلى ملفات عميل آخر.' });
+      return;
+    }
+    const ticket = security.signTicketForCaller(auth, parsed.mediaType, parsed.fileName);
+    res.json({
+      signedUrl: `/media/${parsed.mediaType}/${encodeURIComponent(parsed.fileName)}?mt=${encodeURIComponent(ticket)}`,
+    });
+  });
+
+  // Protected media delivery resolved strictly inside `data/tenants/{ownerId}/{mediaType}/`
+  // Media URLs may carry a short-lived ticket in ?mt=. Keep it out of Referer headers and shared caches.
+  app.use('/media', (_req, res, next) => {
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Vary', 'Authorization');
+    next();
+  });
+  app.get('/media/:mediaType/:fileName', async (req, res) => {
+    try {
+      const { mediaType, fileName } = req.params;
+      if (
+        mediaType !== 'books' &&
+        mediaType !== 'audio' &&
+        mediaType !== 'videos' &&
+        mediaType !== 'images' &&
+        mediaType !== 'exports'
+      ) {
+        res.status(404).json({ error: 'نوع الوسائط غير معروف.' });
+        return;
+      }
+
+      if (
+        !fileName ||
+        fileName.includes('..') ||
+        fileName.includes('/') ||
+        fileName.includes('\\') ||
+        fileName.includes('\0')
+      ) {
+        res.status(400).json({ error: 'اسم الملف غير صالح.' });
+        return;
+      }
+
+      const category = mediaType as MediaCategory;
+      const caller = await security.resolveMediaCaller(req, category, fileName);
+      const asset = registry.getMediaAsset(category, fileName);
+      if (!asset) {
+        res.status(caller.role === 'admin' ? 404 : 403).json({ error: 'غير مصرح بالوصول إلى الملف المطلوب.' });
+        return;
+      }
+
+      if (!security.assertMediaOwnership(category, fileName, caller)) {
+        res.status(403).json({ error: 'ممنوع الوصول إلى ملفات عميل آخر.' });
+        return;
+      }
+
+      const resolvedPath = security.resolveTenantMediaFilePath(category, fileName, asset.ownerId);
+      if (!resolvedPath) {
+        res.status(400).json({ error: 'مسار ملف غير صالح.' });
+        return;
+      }
+
+      streamMediaFileWithRange(req, res, resolvedPath);
+    } catch (err) {
+      const e = err as Error & { status?: number; code?: string };
+      res.status(e.status || 401).json({
+        error: e.message || 'غير مصرح بالوصول إلى الملف.',
+        ...(e.code ? { code: e.code } : {}),
+      });
+    }
+  });
+
+  // Upload & index Islamic book (strictly bound to verified token uid + atomic quota check)
+  app.post(
+    '/api/library/upload',
+    security.requireAuth(),
+    security.requireRole('admin', 'reviewer', 'creator'),
+    uploadPreflight(50 * 1024 * 1024),
+    runUpload(bookUpload.single('file')),
+    async (req, res) => {
+      const file = req.file;
+      let reservation: QuotaReservation | null = null;
+      const cleanupUploadedFile = () => {
+        if (file?.path && fs.existsSync(file.path)) {
+          fs.unlinkSync(file.path);
+        }
+      };
+
+      try {
+        const auth = req.auth!;
+        if (!file) {
+          res.status(400).json({ error: 'يرجى إرفاق ملف الكتاب (PDF أو Word أو TXT).' });
+          return;
+        }
+
+        const body = req.body as Record<string, string>;
+        const rawBookId = body.bookId?.trim();
+        const bookId = rawBookId || `book_${Date.now()}`;
+        if (!isValidSafeId(bookId)) {
+          cleanupUploadedFile();
+          res.status(400).json({ error: 'معرّف الكتاب غير صالح.' });
+          return;
+        }
+
+        const existingBook = getBookIndex(bookId, undefined, dataDir);
+        if (existingBook && existingBook.ownerId !== auth.uid) {
+          cleanupUploadedFile();
+          res.status(403).json({ error: 'لا يمكنك الكتابة فوق كتاب مملوك لعميل آخر.' });
+          return;
+        }
+
+        const ownerId = auth.uid;
+        const title = body.title?.trim();
+        const author = body.author?.trim();
+        const category = body.category?.trim() || 'كتب أخرى';
+        const edition = body.edition?.trim() || 'الطبعة الأولى';
+        const volumesCount = Math.max(1, parseInt(body.volumesCount || '1', 10) || 1);
+        const forceOcr = body.forceOcr === 'true';
+
+        if (!title || !author) {
+          cleanupUploadedFile();
+          res.status(400).json({ error: 'اسم الكتاب واسم المؤلف مطلوبان.' });
+          return;
+        }
+
+        // Real content check (magic bytes, declared MIME, legacy .doc), on the stored file, before anything is indexed.
+        let fileType: 'pdf' | 'docx' | 'txt';
+        try {
+          fileType = inspectBookFile(file.path, path.extname(file.filename).toLowerCase(), file.mimetype);
+        } catch (e) {
+          cleanupUploadedFile();
+          if (e instanceof UploadRejected) {
+            res.status(e.status).json({ error: e.message, code: e.code });
+            return;
+          }
+          throw e;
+        }
+
+        // Atomic quota reservation (concurrent-safe)
+        reservation = await registry.acquireQuotaReservation(ownerId, {
+          countField: existingBook ? undefined : 'booksCount',
+          countDelta: existingBook ? 0 : 1,
+          bytesDelta: file.size,
+          bytesAlreadyOnDisk: true,
+        });
+
+        const fileBuffer = fs.readFileSync(file.path);
+        const fileUrl = `/media/books/${file.filename}`;
+
+        const indexed = await indexUploadedBook({
+          bookId,
+          ownerId,
+          title,
+          author,
+          category,
+          edition,
+          volumesCount,
+          fileBuffer,
+          fileName: file.originalname,
+          fileType,
+          fileUrl,
+          forceOcr,
+          dataDir,
+        });
+
+        registry.registerMediaAsset({
+          mediaType: 'books',
+          fileName: file.filename,
+          ownerId,
+          bookId,
+          sizeBytes: file.size,
+        });
+
+        await registry.commitQuotaReservation(reservation);
+        registry.recordOperationalEvent({
+          uid: ownerId,
+          type: 'book_uploaded',
+          details: `${title} (${file.size} bytes)`,
+        });
+
+        embedTenantBooksInBackground(ownerId, dataDir);
+        res.json({
+          bookId,
+          ownerId,
+          fileUrl,
+          fileType,
+          totalPages: indexed.totalPages,
+          chunksCount: indexed.chunksCount,
+          ocrUsed: indexed.ocrUsed,
+          usage: indexed.usage,
+        });
+      } catch (err) {
+        cleanupUploadedFile();
+        if (reservation) {
+          await registry.releaseQuotaReservation(reservation);
+        }
+        if (err instanceof QuotaExceededError) {
+          if (req.auth?.uid) {
+            registry.recordOperationalEvent({
+              uid: req.auth.uid,
+              type: 'upload_failed',
+              details: `Quota exceeded (${err.metric})`,
+            });
+          }
+          res.status(429).json({
+            error: err.message,
+            code: err.code,
+            metric: err.metric,
+            limit: err.limit,
+            current: err.current,
+          });
+          return;
+        }
+        if (req.auth?.uid) {
+          registry.recordOperationalEvent({
+            uid: req.auth.uid,
+            type: 'upload_failed',
+            details: 'Library upload error',
+          });
+        }
+        console.error('Library upload error:', err);
+        res.status(500).json({
+          error: publicMessage(err, 'حدث خطأ أثناء فهرسة الكتاب.'),
+        });
+      }
+    }
+  );
+
+  // Delete indexed book artifacts (strictly owner only inside their own tenant dir)
+  app.delete('/api/library/book/:bookId', security.requireAuth(), (req, res) => {
+    try {
+      const auth = req.auth!;
+      const { bookId } = req.params;
+      if (!isValidSafeId(bookId)) {
+        res.status(400).json({ error: 'معرّف الكتاب غير صالح.' });
+        return;
+      }
+
+      const existing = getBookIndex(bookId, undefined, dataDir);
+      if (!existing) {
+        res.status(404).json({ error: 'الكتاب غير موجود في الفهرس.' });
+        return;
+      }
+      if (existing.ownerId !== auth.uid) {
+        res.status(403).json({ error: 'لا تملك صلاحية حذف كتب عميل آخر.' });
+        return;
+      }
+
+      const deleted = deleteIndexedBook(bookId, auth.uid, dataDir);
+      if (deleted?.fileUrl) {
+        registry.deleteMediaAsset('books', path.basename(deleted.fileUrl.split('?')[0]));
+      }
+      registry.reconcileTenantUsage(auth.uid);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: publicMessage(err, 'تعذر حذف فهرس الكتاب.') });
+    }
+  });
+
+  // Get exact page content for original source viewer (owner or audited admin support)
+  app.get('/api/library/book/:bookId/page/:pageNum', security.requireAuth(), (req, res) => {
+    const auth = req.auth!;
+    const { bookId, pageNum } = req.params;
+    if (!isValidSafeId(bookId)) {
+      res.status(400).json({ error: 'معرّف الكتاب غير صالح.' });
+      return;
+    }
+
+    const parsedPage = Math.max(1, parseInt(pageNum, 10) || 1);
+    const content = getBookPageContent(bookId, parsedPage, undefined, dataDir);
+    if (!content) {
+      res.status(404).json({ error: 'لم يتم العثور على الصفحة المطلوبة في الفهرس.' });
+      return;
+    }
+
+    if (content.ownerId !== auth.uid && content.ownerId !== STARTER_OWNER_ID) {
+      if (auth.role === 'admin' && req.query.support === '1') {
+        registry.logAdminAccess({
+          adminUid: auth.uid,
+          adminEmail: auth.email,
+          action: 'SUPPORT_READ_BOOK_PAGE',
+          targetTenantUid: content.ownerId,
+          details: `book:${bookId},page:${parsedPage}`,
+        });
+      } else {
+        res.status(403).json({ error: 'لا تملك صلاحية قراءة كتب عميل آخر.' });
+        return;
+      }
+    }
+
+    res.json({
+      bookTitle: content.bookTitle,
+      author: content.author,
+      edition: content.edition,
+      fileUrl: content.fileUrl,
+      fileType: content.fileType,
+      totalPages: content.totalPages,
+      pdfPageNumber: content.pdfPageNumber,
+      printedPageNumber: content.printedPageNumber,
+      text: content.text,
+    });
+  });
+
+  // Grounded summary of one of the caller's own indexed books (page-cited, tenant-isolated)
+  app.post('/api/library/book/:bookId/summarize', security.requireAuth(), async (req, res) => {
+    try {
+      const auth = req.auth!;
+      const { bookId } = req.params;
+      if (!isValidSafeId(bookId)) {
+        res.status(400).json({ error: 'معرّف الكتاب غير صالح.' });
+        return;
+      }
+      const book = getBookIndex(bookId, auth.uid, dataDir) ?? getBookIndex(bookId, STARTER_OWNER_ID, dataDir);
+      if (!book || (book.ownerId !== auth.uid && book.ownerId !== STARTER_OWNER_ID)) {
+        res.status(404).json({ error: 'الكتاب غير موجود في مكتبتك.' });
+        return;
+      }
+      const result = await summarizeBookGrounded({
+        bookTitle: book.bookTitle,
+        author: book.author,
+        chunks: book.chunks,
+      });
+      registry.touchActivity(auth.uid);
+      res.json({ bookId, bookTitle: book.bookTitle, ...result });
+    } catch (err) {
+      console.error('Book summary error:', err);
+      res.status(500).json({ error: publicMessage(err, 'تعذر تلخيص الكتاب.') });
+    }
+  });
+
+  // Wikimedia Commons images: CC0 / CC BY only, no figures (metadata filter + vision check + user's explicit pick)
+  app.get('/api/commons/search', security.requireAuth(), async (req, res) => {
+    try {
+      const q = typeof req.query.q === 'string' ? req.query.q : '';
+      if (!q.trim()) {
+        res.status(400).json({ error: 'اكتب كلمة بحث للصور.' });
+        return;
+      }
+      res.json({ results: await searchCommons(q) });
+    } catch (err) {
+      res.status(502).json({ error: publicMessage(err, 'تعذر البحث في Wikimedia Commons.') });
+    }
+  });
+
+  app.post('/api/commons/import', security.requireAuth(), async (req, res) => {
+    try {
+      const auth = req.auth!;
+      const { title } = req.body as { title?: string };
+      if (!title || typeof title !== 'string') {
+        res.status(400).json({ error: 'عنوان الصورة مطلوب.' });
+        return;
+      }
+      const dirs = ensureTenantDirectories(dataDir, auth.uid);
+      const img = await importCommonsImage({ title, imagesDir: dirs.images });
+      registry.registerMediaAsset({
+        mediaType: 'images',
+        fileName: img.fileName,
+        ownerId: auth.uid,
+        sizeBytes: fs.statSync(path.join(dirs.images, img.fileName)).size,
+      });
+      registry.recordOperationalEvent({ uid: auth.uid, type: 'commons_image_imported', details: `${title} (${img.license})` });
+      res.json({ imageUrl: `/media/images/${img.fileName}`, ...img });
+    } catch (err) {
+      res.status(422).json({ error: publicMessage(err, 'تعذر استيراد الصورة.') });
+    }
+  });
+
+  // Timeline of dated events extracted from the indexed books (quote + page verified in code)
+  app.post('/api/library/timeline', security.requireAuth(), async (req, res) => {
+    try {
+      const auth = req.auth!;
+      const { topic, category } = req.body as { topic?: string; category?: string };
+      if (!topic || !topic.trim() || topic.length > 200) {
+        res.status(400).json({ error: 'اكتب موضوع الخط الزمني (حتى 200 حرف).' });
+        return;
+      }
+      const result = await extractGroundedTimeline({ topic: topic.trim(), ownerId: auth.uid, category, dataDir });
+      registry.touchActivity(auth.uid);
+      res.json(result);
+    } catch (err) {
+      console.error('Timeline error:', err);
+      res.status(500).json({ error: publicMessage(err, 'تعذر استخراج الخط الزمني.') });
+    }
+  });
+
+  // Starter library (open classic texts) with per-book licence + attribution
+  app.get('/api/library/starter', security.requireAuth(), (_req, res) => {
+    res.json({ books: listStarterBooks(dataDir) });
+  });
+
+  // Hybrid RAG search across strictly caller's own tenant directory
+  app.post('/api/library/search', security.requireAuth(), async (req, res) => {
+    try {
+      const auth = req.auth!;
+      const { query, category } = req.body as {
+        query?: string;
+        category?: string;
+      };
+      if (!query || !query.trim()) {
+        res.status(400).json({ error: 'يرجى كتابة سؤال أو موضوع البحث.' });
+        return;
+      }
+
+      // Strictly use verified uid; ignores any spoofed ownerId and reads ONLY data/tenants/{uid}/indexes
+      const scopedOwnerId = auth.uid;
+      const indexedCount =
+        loadTenantIndexedBooks(scopedOwnerId, dataDir).length + loadTenantIndexedBooks(STARTER_OWNER_ID, dataDir).length;
+      if (indexedCount === 0) {
+        res.json({
+          results: [],
+          summary: 'مكتبتك المفهرسة فارغة حالياً. ارفع كتاباً واحداً على الأقل لتفعيل البحث الدلالي والتحقق.',
+          hasInsufficientEvidence: true,
+          usage: { tokensUsed: 0, estimatedCostUsd: 0 },
+        });
+        return;
+      }
+
+      const matches = await hybridSearchLibrary({
+        query: query.trim(),
+        ownerId: scopedOwnerId,
+        category,
+        topK: 6,
+        dataDir,
+      });
+
+      const synthesis = await synthesizeRagAnswer(query.trim(), matches);
+      registry.touchActivity(scopedOwnerId);
+
+      res.json({
+        results: matches.map((m) => ({
+          chunkId: m.chunkId,
+          bookId: m.bookId,
+          bookTitle: m.bookTitle,
+          author: m.author,
+          category: m.category,
+          edition: m.edition,
+          volumeNumber: m.volumeNumber,
+          pdfPageNumber: m.pdfPageNumber,
+          printedPageNumber: m.printedPageNumber,
+          fileUrl: m.fileUrl,
+          originalText: m.text,
+          score: Number(m.score.toFixed(3)),
+        })),
+        summary: synthesis.summary,
+        hasInsufficientEvidence: synthesis.hasInsufficientEvidence,
+        usage: synthesis.usage,
+      });
+    } catch (err) {
+      console.error('RAG search error:', err);
+      res.status(500).json({
+        error: publicMessage(err, 'حدث خطأ أثناء البحث في المكتبة.'),
+      });
+    }
+  });
+
+  // Get story status/ownership check endpoint (strictly tenant-isolated)
+  app.get('/api/stories/:storyId', security.requireAuth(), (req, res) => {
+    const auth = req.auth!;
+    const { storyId } = req.params;
+    if (!isValidSafeId(storyId)) {
+      res.status(400).json({ error: 'معرّف القصة غير صالح.' });
+      return;
+    }
+    const existing = registry.getStoryOwner(storyId);
+    if (!existing) {
+      res.status(404).json({ error: 'سجل القصة غير موجود.' });
+      return;
+    }
+    if (existing.ownerId !== auth.uid) {
+      res.status(403).json({ error: 'لا تملك صلاحية الاطلاع على قصة أو تقرير عميل آخر.' });
+      return;
+    }
+    res.json({ story: existing });
+  });
+
+  // 5-Phase Story Verification against caller's own Islamic Library + Quota check
+  app.post('/api/stories/verify', security.requireAuth(), async (req, res) => {
+    let reservation: QuotaReservation | null = null;
+    try {
+      const auth = req.auth!;
+      const { title, storyText, storyId } = req.body as {
+        title?: string;
+        storyText?: unknown;
+        storyId?: unknown;
+      };
+      if (storyId !== undefined && (typeof storyId !== 'string' || !isValidSafeId(storyId))) {
+        res.status(400).json({ error: 'معرّف القصة غير صالح.' });
+        return;
+      }
+      if (storyText !== undefined && typeof storyText !== 'string') {
+        res.status(400).json({ error: 'نص القصة غير صالح.' });
+        return;
+      }
+      if (!storyId && (!storyText || !storyText.trim())) {
+        res.status(400).json({ error: 'يرجى إدخال نص القصة للتحقق منها.' });
+        return;
+      }
+
+      if (storyId) {
+        const existingStory = registry.getStoryOwner(storyId);
+        if (
+          existingStory &&
+          existingStory.ownerId !== auth.uid &&
+          auth.role !== 'admin' &&
+          auth.role !== 'reviewer'
+        ) {
+          res.status(403).json({ error: 'لا تملك صلاحية مراجعة أو تعديل قصة عميل آخر.' });
+          return;
+        }
+      }
+
+      // With a storyId the text verified is ALWAYS the stored one; a different client text is refused.
+      let verifyText = (storyText ?? '').trim();
+      let verifyTitle = typeof title === 'string' ? title.trim() : '';
+      let sourceHash = '';
+      if (storyId) {
+        if (!trustedFs.isConfigured()) throw new FirestoreUnavailableError();
+        const loaded = await loadStoryForVerification(trustedFs, auth.uid, storyId, storyText);
+        verifyText = loaded.text.trim();
+        verifyTitle = loaded.title.trim() || verifyTitle;
+        sourceHash = loaded.sourceHash;
+      }
+
+      reservation = await registry.acquireQuotaReservation(auth.uid, {
+        countField: 'verificationsCount',
+        countDelta: 1,
+      });
+
+      const scopedOwnerId = auth.uid;
+      const safeTitle = verifyTitle || 'قصة للمراجعة والتحقيق';
+      const splitRes = await splitStoryIntoEvents(safeTitle, verifyText);
+
+      const eventsWithChunks = await Promise.all(
+        splitRes.events.map(async (event) => {
+          const chunks = await hybridSearchLibrary({
+            query: event,
+            ownerId: scopedOwnerId,
+            topK: 3,
+            dataDir,
+          });
+          return { event, chunks };
+        })
+      );
+
+      const verification = await verifyEventsAgainstEvidence(safeTitle, verifyText, eventsWithChunks);
+      const totalTokens = splitRes.usage.tokensUsed + verification.usage.tokensUsed;
+      const totalCost = Number((splitRes.usage.estimatedCostUsd + verification.usage.estimatedCostUsd).toFixed(6));
+
+      if (storyId) {
+        await saveVerificationResult(trustedFs, auth.uid, storyId, sourceHash, verification as never);
+        registry.registerStoryOwner({
+          storyId,
+          ownerId: registry.getStoryOwner(storyId)?.ownerId || auth.uid,
+          reviewStatus: 'verified',
+        });
+      }
+
+      await registry.commitQuotaReservation(reservation);
+      registry.recordOperationalEvent({
+        uid: auth.uid,
+        type: 'story_verified',
+        details: safeTitle,
+      });
+
+      res.json({
+        ...verification,
+        usage: { tokensUsed: totalTokens, estimatedCostUsd: totalCost },
+      });
+    } catch (err) {
+      if (reservation) {
+        await registry.releaseQuotaReservation(reservation);
+      }
+      if (respondApprovalError(res, err)) return;
+      if (err instanceof QuotaExceededError) {
+        res.status(429).json({
+          error: err.message,
+          code: err.code,
+          metric: err.metric,
+          limit: err.limit,
+          current: err.current,
+        });
+        return;
+      }
+      if (req.auth?.uid) {
+        registry.recordOperationalEvent({
+          uid: req.auth.uid,
+          type: 'operation_error',
+          details: 'Story verification error',
+        });
+      }
+      console.error('Story verification error:', err);
+      res.status(500).json({
+        error: publicMessage(err, 'حدث خطأ أثناء مراجعة القصة والتحقق من مصادرها.'),
+      });
+    }
+  });
+
+  // Reviewer/Admin scholarly approval audit endpoint
+  app.post(
+    '/api/stories/review-decision',
+    security.requireAuth(),
+    security.requireRole('admin', 'reviewer'),
+    async (req, res) => {
+      const auth = req.auth!;
+      const { storyId, decision, note } = req.body as {
+        storyId?: string;
+        decision?: 'approved' | 'rejected';
+        note?: string;
+      };
+
+      if (!isValidSafeId(storyId)) {
+        res.status(400).json({ error: 'معرّف القصة غير صالح.' });
+        return;
+      }
+      if (decision !== 'approved' && decision !== 'rejected') {
+        res.status(400).json({ error: 'قرار المراجعة غير صالح.' });
+        return;
+      }
+      try {
+        const result = await applyReviewDecision(
+          trustedFs,
+          { uid: auth.uid, role: auth.role, email: auth.email },
+          storyId,
+          decision,
+          typeof note === 'string' ? note : undefined
+        );
+        registry.registerStoryOwner({
+          storyId,
+          ownerId: result.ownerId,
+          reviewStatus: decision,
+          approvedBy: auth.uid,
+        });
+        res.json({ ok: true, approvalId: result.approvalId });
+      } catch (err) {
+        if (respondApprovalError(res, err)) return;
+        console.error('Review decision error:', err);
+        res.status(500).json({ error: 'تعذر تسجيل قرار المراجعة.' });
+      }
+    }
+  );
+
+  // Grounded Story Generation from caller's own uploaded books + Quota check
+  app.post('/api/stories/generate', security.requireAuth(), async (req, res) => {
+    let reservation: QuotaReservation | null = null;
+    try {
+      const auth = req.auth!;
+      const { prompt, category, targetDurationSec } = req.body as {
+        prompt?: string;
+        category?: string;
+        targetDurationSec?: number;
+      };
+
+      if (!prompt || !prompt.trim()) {
+        res.status(400).json({ error: 'يرجى كتابة موضوع القصة المطلوبة.' });
+        return;
+      }
+
+      reservation = await registry.acquireQuotaReservation(auth.uid, {
+        countField: 'storiesCount',
+        countDelta: 1,
+      });
+
+      const matches = await hybridSearchLibrary({
+        query: prompt.trim(),
+        ownerId: auth.uid,
+        topK: 8,
+        dataDir,
+      });
+
+      const result = await generateGroundedStory(
+        prompt.trim(),
+        category || 'قصص الصحابة',
+        Math.max(30, Math.min(600, Number(targetDurationSec) || 180)),
+        matches
+      );
+
+      await registry.commitQuotaReservation(reservation);
+      registry.recordOperationalEvent({
+        uid: auth.uid,
+        type: 'story_created',
+        details: prompt.trim().slice(0, 120),
+      });
+      res.json(result);
+    } catch (err) {
+      if (reservation) {
+        await registry.releaseQuotaReservation(reservation);
+      }
+      if (err instanceof QuotaExceededError) {
+        res.status(429).json({
+          error: err.message,
+          code: err.code,
+          metric: err.metric,
+          limit: err.limit,
+          current: err.current,
+        });
+        return;
+      }
+      if (req.auth?.uid) {
+        registry.recordOperationalEvent({
+          uid: req.auth.uid,
+          type: 'operation_error',
+          details: 'Story generation error',
+        });
+      }
+      console.error('Story generation error:', err);
+      res.status(500).json({
+        error: publicMessage(err, 'حدث خطأ أثناء إنشاء القصة من المصادر.'),
+      });
+    }
+  });
+
+  // Generate Storyboard Scenes for Video / Infographic Studio
+  app.post('/api/studio/scenes', security.requireAuth(), async (req, res) => {
+    let reservation: QuotaReservation | null = null;
+    try {
+      const auth = req.auth!;
+      const { projectId, storyId, title, storyText, mode, durationSec, detailLevel, referencesText } = req.body as {
+        projectId?: string;
+        storyId?: string;
+        title?: string;
+        storyText?: string;
+        mode?: 'whiteboard' | 'infographic' | 'storytelling';
+        durationSec?: number;
+        detailLevel?: 'concise' | 'balanced' | 'detailed';
+        referencesText?: string;
+      };
+
+      if (!storyText || !storyText.trim()) {
+        res.status(400).json({ error: 'نص القصة مطلوب لإنشاء المشاهد.' });
+        return;
+      }
+
+      let isNewProject = true;
+      if (projectId) {
+        if (!isValidSafeId(projectId)) {
+          res.status(400).json({ error: 'معرّف المشروع غير صالح.' });
+          return;
+        }
+        const existingProj = registry.getProjectOwner(projectId);
+        if (existingProj && existingProj.ownerId !== auth.uid) {
+          res.status(403).json({ error: 'لا تملك صلاحية تعديل مشروع فيديو خاص بعميل آخر.' });
+          return;
+        }
+        isNewProject = !existingProj;
+      }
+
+      reservation = await registry.acquireQuotaReservation(auth.uid, {
+        countField: isNewProject ? 'videoProjectsCount' : undefined,
+        countDelta: isNewProject ? 1 : 0,
+      });
+
+      const result = await generateStoryboardScenes({
+        title: title?.trim() || 'حكاية من نور',
+        storyText: storyText.trim(),
+        mode: mode || 'whiteboard',
+        durationSec: Math.max(30, Math.min(600, Number(durationSec) || 180)),
+        detailLevel: detailLevel || 'balanced',
+        referencesText: referencesText || '',
+      });
+
+      if (projectId) {
+        registry.registerProjectOwner(projectId, auth.uid, isValidSafeId(storyId) ? storyId : undefined);
+      }
+
+      await registry.commitQuotaReservation(reservation);
+      if (isNewProject) {
+        registry.recordOperationalEvent({
+          uid: auth.uid,
+          type: 'video_project_created',
+          details: title?.trim() || projectId || 'مشروع فيديو',
+        });
+      }
+      res.json(result);
+    } catch (err) {
+      if (reservation) {
+        await registry.releaseQuotaReservation(reservation);
+      }
+      if (err instanceof QuotaExceededError) {
+        res.status(429).json({
+          error: err.message,
+          code: err.code,
+          metric: err.metric,
+          limit: err.limit,
+          current: err.current,
+        });
+        return;
+      }
+      console.error('Storyboard error:', err);
+      res.status(500).json({
+        error: publicMessage(err, 'تعذر تقسيم القصة إلى مشاهد بصرية.'),
+      });
+    }
+  });
+
+  // Generate Arabic Fusha TTS Audio (WAV) bound to verified uid inside tenant/audio/
+  app.post('/api/studio/tts', security.requireAuth(), async (req, res) => {
+    let preReservation: QuotaReservation | null = null;
+    try {
+      const auth = req.auth!;
+      const { text, voiceName, voiceSpeed } = req.body as {
+        text?: string;
+        voiceName?: string;
+        voiceSpeed?: number;
+      };
+
+      if (!text || !text.trim()) {
+        res.status(400).json({ error: 'النص الصوتي مطلوب.' });
+        return;
+      }
+
+      preReservation = await registry.acquireQuotaReservation(auth.uid, {
+        bytesDelta: 4096,
+      });
+
+      const speedNum = Number(voiceSpeed) || 1;
+      const speedLabel = speedNum < 0.9 ? 'slow, measured' : speedNum > 1.1 ? 'slightly brisk' : 'natural steady';
+
+      const wavBuffer = await generateArabicSpeechWav(text.trim(), voiceName || 'Charon', speedLabel);
+      await registry.releaseQuotaReservation(preReservation);
+      preReservation = await registry.acquireQuotaReservation(auth.uid, {
+        bytesDelta: wavBuffer.length,
+      });
+
+      const tenantDirs = registry.getTenantDirs(auth.uid);
+      const fileName = `tts_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.wav`;
+      const filePath = path.join(tenantDirs.audio, fileName);
+      fs.writeFileSync(filePath, wavBuffer);
+
+      registry.registerMediaAsset({
+        mediaType: 'audio',
+        fileName,
+        ownerId: auth.uid,
+        sizeBytes: wavBuffer.length,
+      });
+
+      await registry.commitQuotaReservation(preReservation);
+
+      res.json({
+        audioUrl: `/media/audio/${fileName}`,
+        sizeBytes: wavBuffer.length,
+      });
+    } catch (err) {
+      if (preReservation) {
+        await registry.releaseQuotaReservation(preReservation);
+      }
+      if (err instanceof QuotaExceededError) {
+        res.status(429).json({
+          error: err.message,
+          code: err.code,
+          metric: err.metric,
+          limit: err.limit,
+          current: err.current,
+        });
+        return;
+      }
+      console.error('TTS error:', err);
+      res.status(500).json({
+        error: publicMessage(err, 'تعذر توليد التعليق الصوتي.'),
+      });
+    }
+  });
+
+  // Upload external voiceover audio file bound to verified uid inside tenant/audio/
+  app.post('/api/studio/upload-audio', security.requireAuth(), uploadPreflight(30 * 1024 * 1024), runUpload(audioUpload.single('audio')), async (req, res) => {
+    const auth = req.auth!;
+    if (!req.file) {
+      res.status(400).json({ error: 'يرجى اختيار ملف صوتي صالح.' });
+      return;
+    }
+    try {
+      await inspectAudioFile(req.file.path);
+    } catch (e) {
+      if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+      if (e instanceof UploadRejected) {
+        res.status(e.status).json({ error: e.message, code: e.code });
+        return;
+      }
+      res.status(500).json({ error: 'تعذر فحص الملف الصوتي.' });
+      return;
+    }
+
+    let reservation: QuotaReservation | null = null;
+    try {
+      reservation = await registry.acquireQuotaReservation(auth.uid, {
+        bytesDelta: req.file.size,
+        bytesAlreadyOnDisk: true,
+      });
+
+      registry.registerMediaAsset({
+        mediaType: 'audio',
+        fileName: req.file.filename,
+        ownerId: auth.uid,
+        sizeBytes: req.file.size,
+      });
+
+      await registry.commitQuotaReservation(reservation);
+
+      res.json({
+        audioUrl: `/media/audio/${req.file.filename}`,
+        fileName: req.file.originalname,
+        sizeBytes: req.file.size,
+      });
+    } catch (err) {
+      if (req.file?.path && fs.existsSync(req.file.path)) {
+        fs.unlinkSync(req.file.path);
+      }
+      if (reservation) {
+        await registry.releaseQuotaReservation(reservation);
+      }
+      if (err instanceof QuotaExceededError) {
+        res.status(429).json({
+          error: err.message,
+          code: err.code,
+          metric: err.metric,
+          limit: err.limit,
+          current: err.current,
+        });
+        return;
+      }
+      res.status(500).json({ error: 'تعذر حفظ الملف الصوتي.' });
+    }
+  });
+
+  // Export real MP4 video using FFmpeg inside tenant/videos/ + atomic export quota check
+  // Trusted image approval: the browser sends a rendered frame, the server inspects the real bytes, scans them for
+  // figures (fail closed) and returns a signed approval bound to this user and these exact bytes.
+  const scanGuard =
+    options?.scanGuard ??
+    createScanGuard({
+      store: trustedFs,
+      record: (uid, kind, details) => registry.recordOperationalEvent({ uid, type: kind, details }),
+    });
+  app.get('/api/studio/scan-usage', security.requireAuth(), async (req, res) => {
+    res.json(await scanGuard.usage(req.auth!.uid));
+  });
+
+  app.post('/api/studio/approve-frame', security.requireAuth(), async (req, res) => {
+    try {
+      const auth = req.auth!;
+      const { pngDataUrl } = req.body as { pngDataUrl?: unknown };
+      // Cheap per-UID request limit first, before decoding with ffmpeg
+      await scanGuard.rate(auth.uid);
+      const img = await inspectImageDataUrl(pngDataUrl);
+      const approved = await scanAndApprove(img, auth.uid, 'canvas-frame', options?.imageScanner, process.env, scanGuard);
+      registry.recordOperationalEvent({ uid: auth.uid, type: 'image_approved', details: approved.sha256.slice(0, 16) });
+      res.json({ approvalToken: approved.token, expiresAt: approved.expiresAt, sha256: approved.sha256 });
+    } catch (err) {
+      if (err instanceof ImageApprovalError) {
+        if (req.auth?.uid && err.code === 'IMAGE_SCAN_FAILED') {
+          registry.recordOperationalEvent({ uid: req.auth.uid, type: 'image_rejected', details: err.code });
+        }
+        if (err.retryAfterSec) res.setHeader('Retry-After', String(err.retryAfterSec));
+        res.status(err.status).json({ error: err.message, code: err.code });
+        return;
+      }
+      if (err instanceof ScanGuardError) {
+        if (err.retryAfterSec) res.setHeader('Retry-After', String(err.retryAfterSec));
+        res.status(err.status).json({ error: err.message, code: err.code });
+        return;
+      }
+      console.error('Frame approval error:', err);
+      res.status(500).json({ error: 'تعذر فحص الصورة.' });
+    }
+  });
+
+  app.post('/api/studio/export-mp4', security.requireAuth(), async (req, res) => {
+    let reservation: QuotaReservation | null = null;
+    try {
+      const auth = req.auth!;
+      const { projectId, storyId, width, height, scenes, customAudioUrl, burnCaptions, reveal, kenBurns } = req.body as {
+        projectId?: string;
+        storyId?: string;
+        width?: number;
+        height?: number;
+        scenes?: Array<{ pngDataUrl: string; durationSec: number; audioUrl?: string; captionText?: string; approvalToken?: string }>;
+        customAudioUrl?: string;
+        burnCaptions?: boolean;
+        reveal?: boolean;
+        kenBurns?: boolean;
+      };
+
+      if (!scenes || scenes.length === 0) {
+        res.status(400).json({ error: 'لا توجد مشاهد للتصدير.' });
+        return;
+      }
+
+      let dims: { width: number; height: number };
+      try {
+        dims = validateExportParams({ width, height, scenes });
+      } catch (validationErr) {
+        res.status(400).json({ error: (validationErr as Error).message });
+        return;
+      }
+
+      // Depiction policy: every frame needs a server-issued approval for exactly these bytes and this user.
+      for (const [i, sc] of scenes.entries()) {
+        const body = Buffer.from(String(sc.pngDataUrl).replace(/^data:image\/\w+;base64,/, ''), 'base64');
+        const check = verifyApproval(sc.approvalToken, body, auth.uid);
+        if (!check.ok) {
+          res.status(403).json({
+            error: `صورة المشهد رقم ${i + 1} غير معتمدة أو تغيّرت بعد اعتمادها. اعتمد الصور أولاً.`,
+            code: 'IMAGE_NOT_APPROVED',
+            reason: check.reason,
+          });
+          return;
+        }
+      }
+
+      const safeProjectId = projectId?.trim() || `proj_${Date.now()}`;
+      if (!isValidSafeId(safeProjectId)) {
+        res.status(400).json({ error: 'معرّف مشروع الفيديو غير صالح.' });
+        return;
+      }
+
+      const existingProj = registry.getProjectOwner(safeProjectId);
+      if (existingProj && existingProj.ownerId !== auth.uid) {
+        res.status(403).json({ error: 'لا تملك صلاحية التصدير على مشروع فيديو مملوك لعميل آخر.' });
+        return;
+      }
+
+      if (customAudioUrl) {
+        const parsed = security.parseMediaUrlParts(customAudioUrl);
+        if (!parsed || parsed.mediaType !== 'audio' || !security.assertMediaOwnership('audio', parsed.fileName, auth)) {
+          res.status(403).json({ error: 'لا تملك صلاحية استخدام هذا الملف الصوتي في التصدير.' });
+          return;
+        }
+      }
+
+      for (const sc of scenes) {
+        if (sc.audioUrl) {
+          const parsed = security.parseMediaUrlParts(sc.audioUrl);
+          if (!parsed || parsed.mediaType !== 'audio' || !security.assertMediaOwnership('audio', parsed.fileName, auth)) {
+            res.status(403).json({ error: 'أحد مقاطع الصوت المرفقة مملوك لعميل آخر أو غير مصرح به.' });
+            return;
+          }
+        }
+      }
+
+      const ownerId = auth.uid;
+      reservation = await registry.acquireQuotaReservation(ownerId, {
+        countField: 'exportsCount',
+        countDelta: 1,
+        bytesDelta: 4096,
+      });
+
+      const abort = new AbortController();
+      res.on('close', () => {
+        if (!res.writableEnded) abort.abort();
+      });
+      const result = await withExportSlot(() =>
+        exportScenesToMp4({
+          signal: abort.signal,
+          ownerId,
+          projectId: safeProjectId,
+          width: dims.width,
+          height: dims.height,
+          scenes,
+          customAudioUrl,
+          burnCaptions: burnCaptions === true,
+          reveal: reveal === true,
+          kenBurns: kenBurns === true,
+          dataDir,
+        })
+      , ownerId);
+
+      registry.registerProjectOwner(safeProjectId, ownerId, isValidSafeId(storyId) ? storyId : undefined);
+      registry.registerMediaAsset({
+        mediaType: 'videos',
+        fileName: result.fileName,
+        ownerId,
+        projectId: safeProjectId,
+        sizeBytes: result.sizeBytes,
+      });
+
+      await registry.commitQuotaReservation(reservation);
+      registry.recordOperationalEvent({
+        uid: ownerId,
+        type: 'export_succeeded',
+        details: `${safeProjectId} (${result.sizeBytes} bytes)`,
+      });
+      res.json(result);
+    } catch (err) {
+      if (reservation) {
+        await registry.releaseQuotaReservation(reservation);
+      }
+      if (err instanceof QuotaExceededError) {
+        if (req.auth?.uid) {
+          registry.recordOperationalEvent({
+            uid: req.auth.uid,
+            type: 'export_failed',
+            details: `Quota exceeded (${err.metric})`,
+          });
+        }
+        res.status(429).json({
+          error: err.message,
+          code: err.code,
+          metric: err.metric,
+          limit: err.limit,
+          current: err.current,
+        });
+        return;
+      }
+      if (req.auth?.uid) {
+        registry.recordOperationalEvent({
+          uid: req.auth.uid,
+          type: 'export_failed',
+          details: 'MP4 export error',
+        });
+      }
+      console.error('MP4 export error:', err);
+      const st = (err as { status?: number }).status;
+      res.status(st === 503 || st === 429 ? st : 500).json({
+        error: publicMessage(err, 'تعذر تصدير الفيديو بصيغة MP4.'),
+      });
+    }
+  });
+
+  // Admin endpoints (strictly protected by admin role on server; isolated from Admin's own personal workspace)
+  app.get('/api/admin/dashboard', security.requireAuth(), security.requireRole('admin'), (req, res) => {
+    const rawRange = req.query.range;
+    const range: 'daily' | 'weekly' | 'monthly' =
+      rawRange === 'weekly' || rawRange === 'monthly' ? rawRange : 'daily';
+    const summary = registry.buildAdminDashboardSummary(range);
+    res.json(summary);
+  });
+
+  app.get('/api/admin/plan-templates', security.requireAuth(), security.requireRole('admin'), (_req, res) => {
+    res.json({ templates: registry.listPlanTemplates() });
+  });
+
+  app.post('/api/admin/plan-templates/:tier', security.requireAuth(), security.requireRole('admin'), (req, res) => {
+    const auth = req.auth!;
+    const { tier } = req.params;
+    if (tier !== 'free' && tier !== 'future') {
+      res.status(400).json({ error: 'قالب الخطة يجب أن يكون free أو future.' });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      nameAr?: string;
+      descriptionAr?: string;
+      quotaLimits?: Partial<TenantQuotaLimits>;
+      applyToExistingTierTenants?: boolean;
+    };
+
+    const result = registry.updatePlanTemplate(tier, {
+      nameAr: body.nameAr,
+      descriptionAr: body.descriptionAr,
+      quotaLimits: body.quotaLimits,
+      updatedBy: auth.email || auth.uid,
+      applyToExistingTierTenants: Boolean(body.applyToExistingTierTenants),
+    });
+
+    registry.logAdminAccess({
+      adminUid: auth.uid,
+      adminEmail: auth.email,
+      actorName: auth.displayName,
+      action: 'UPDATE_PLAN_TEMPLATE',
+      targetTenantUid: `template:${tier}`,
+      oldValue: {
+        nameAr: result.previous.nameAr,
+        quotaLimits: result.previous.quotaLimits,
+      },
+      newValue: {
+        nameAr: result.updated.nameAr,
+        quotaLimits: result.updated.quotaLimits,
+        appliedToTenants: result.updatedTenantsCount,
+      },
+      details: `tier=${tier}, synced=${result.updatedTenantsCount}`,
+    });
+
+    res.json({
+      ok: true,
+      template: result.updated,
+      updatedTenantsCount: result.updatedTenantsCount,
+    });
+  });
+
+  app.get('/api/admin/alerts', security.requireAuth(), security.requireRole('admin'), (_req, res) => {
+    const alerts = registry.getAdminAlerts();
+    const quarantinedFiles = registry.getQuarantinedLegacyFiles();
+    res.json({
+      alerts,
+      quarantinedFiles,
+      counts: {
+        total: alerts.length,
+        critical: alerts.filter((a) => a.severity === 'critical').length,
+        warning: alerts.filter((a) => a.severity === 'warning').length,
+        info: alerts.filter((a) => a.severity === 'info').length,
+      },
+    });
+  });
+
+  app.post('/api/admin/content-audit', security.requireAuth(), security.requireRole('admin'), async (req, res) => {
+    const auth = req.auth!;
+    const { targetType, targetId, ownerUid, decision, oldStatus } = req.body as {
+      targetType?: 'story' | 'post' | 'video';
+      targetId?: string;
+      ownerUid?: string;
+      decision?: string;
+      oldStatus?: string;
+    };
+    if (!targetId || !isValidSafeId(targetId) || !ownerUid || !isValidSafeId(ownerUid) || !decision) {
+      res.status(400).json({ error: 'بيانات تدقيق المحتوى غير مكتملة.' });
+      return;
+    }
+
+    if (targetType === 'story' && (decision === 'approved' || decision === 'rejected')) {
+      try {
+        const result = await applyReviewDecision(
+          trustedFs,
+          { uid: auth.uid, role: auth.role, email: auth.email },
+          targetId,
+          decision
+        );
+        registry.registerStoryOwner({
+          storyId: targetId,
+          ownerId: result.ownerId,
+          reviewStatus: decision,
+          approvedBy: auth.uid,
+        });
+      } catch (err) {
+        if (respondApprovalError(res, err)) return;
+        console.error('Content audit decision error:', err);
+        res.status(500).json({ error: 'تعذر تسجيل قرار المراجعة.' });
+        return;
+      }
+    }
+
+    const ownerTenant = registry.getTenant(ownerUid);
+    const entry = registry.logAdminAccess({
+      adminUid: auth.uid,
+      adminEmail: auth.email,
+      actorName: auth.displayName,
+      action: 'ADMIN_MODERATE_CONTENT',
+      targetTenantUid: ownerUid,
+      targetTenantEmail: ownerTenant?.email,
+      oldValue: { targetType: targetType || 'story', targetId, status: oldStatus || 'unknown' },
+      newValue: { targetType: targetType || 'story', targetId, status: decision },
+      details: `${targetType || 'story'}:${targetId} -> ${decision}`,
+    });
+
+    res.json({ ok: true, auditLog: entry });
+  });
+
+  app.get('/api/admin/tenants', security.requireAuth(), security.requireRole('admin'), (_req, res) => {
+    const events = registry.listOperationalEvents({ limit: 500 });
+    const recentCutoffMs = Date.now() - 7 * 24 * 60 * 60 * 1000;
+
+    const tenants = registry.listTenants().map((t) => {
+      const reconciled = registry.reconcileTenantUsage(t.uid) ?? t;
+      const diskUsage = registry.computeTenantDiskUsage(t.uid);
+      const quotaPercentages = computeQuotaPercentages(
+        reconciled.quotaLimits,
+        reconciled.usageCounters,
+        diskUsage.totalBytes
+      );
+      const recentFailuresCount = events.filter(
+        (e) =>
+          e.uid === t.uid &&
+          (e.type === 'upload_failed' || e.type === 'export_failed' || e.type === 'operation_error') &&
+          Date.parse(e.createdAt) >= recentCutoffMs
+      ).length;
+
+      return {
+        ...reconciled,
+        diskUsage,
+        quotaPercentages,
+        recentFailuresCount,
+      };
+    });
+    res.json({ tenants });
+  });
+
+  app.get(
+    '/api/admin/tenants/:uid/overview',
+    security.requireAuth(),
+    security.requireRole('admin'),
+    (req, res) => {
+      const auth = req.auth!;
+      const { uid } = req.params;
+      if (!isValidSafeId(uid)) {
+        res.status(400).json({ error: 'معرّف العميل غير صالح.' });
+        return;
+      }
+      const tenant = registry.reconcileTenantUsage(uid) ?? registry.getTenant(uid);
+      if (!tenant) {
+        res.status(404).json({ error: 'العميل غير مسجل.' });
+        return;
+      }
+
+      registry.logAdminAccess({
+        adminUid: auth.uid,
+        adminEmail: auth.email,
+        actorName: auth.displayName,
+        action: 'SUPPORT_INSPECT_TENANT',
+        targetTenantUid: uid,
+        targetTenantEmail: tenant.email,
+        details: `Admin inspected workspace overview for tenant ${uid}`,
+      });
+
+      const books = loadTenantIndexedBooks(uid, dataDir).map((b) => ({
+        bookId: b.bookId,
+        title: b.bookTitle,
+        author: b.author,
+        category: b.category,
+        totalPages: b.totalPages,
+        chunksCount: b.chunks.length,
+        fileUrl: b.fileUrl,
+      }));
+      const projects = registry.listProjectsForTenant(uid);
+      const stories = registry.listStoriesForTenant(uid);
+      const diskUsage = registry.computeTenantDiskUsage(uid);
+      const quotaPercentages = computeQuotaPercentages(
+        tenant.quotaLimits,
+        tenant.usageCounters,
+        diskUsage.totalBytes
+      );
+      const recentEvents = registry.listOperationalEvents({ uid, limit: 40 });
+
+      res.json({
+        tenant,
+        diskUsage,
+        quotaPercentages,
+        recentEvents,
+        books,
+        projects,
+        stories,
+      });
+    }
+  );
+
+  app.get('/api/admin/audit-logs', security.requireAuth(), security.requireRole('admin'), (req, res) => {
+    const targetTenantUid = typeof req.query.uid === 'string' && isValidSafeId(req.query.uid) ? req.query.uid : undefined;
+    const action = typeof req.query.action === 'string' && req.query.action.trim() ? req.query.action.trim() : undefined;
+    res.json({ logs: registry.listAdminAuditLogs({ targetTenantUid, action }) });
+  });
+
+  // Strict immutability: nobody (not even clients or admins) can modify or delete audit logs via API
+  const rejectAuditMutation = (_req: express.Request, res: express.Response) => {
+    res.status(403).json({
+      error: 'سجل التدقيق محمي وغير قابل للتعديل أو الحذف لضمان نزاهة المراجعة.',
+    });
+  };
+  app.delete('/api/admin/audit-logs', security.requireAuth(), rejectAuditMutation);
+  app.delete('/api/admin/audit-logs/:id', security.requireAuth(), rejectAuditMutation);
+  app.patch('/api/admin/audit-logs/:id', security.requireAuth(), rejectAuditMutation);
+  app.put('/api/admin/audit-logs/:id', security.requireAuth(), rejectAuditMutation);
+
+  app.post(
+    '/api/admin/tenants/:uid/status',
+    security.requireAuth(),
+    security.requireRole('admin'),
+    (req, res) => {
+      const auth = req.auth!;
+      const { uid } = req.params;
+      const { accountStatus } = req.body as { accountStatus?: AccountStatus };
+
+      if (!isValidSafeId(uid)) {
+        res.status(400).json({ error: 'معرّف العميل غير صالح.' });
+        return;
+      }
+      if (accountStatus !== 'active' && accountStatus !== 'suspended') {
+        res.status(400).json({ error: 'حالة الحساب يجب أن تكون active أو suspended.' });
+        return;
+      }
+      if (uid === auth.uid && accountStatus === 'suspended') {
+        res.status(400).json({ error: 'لا يمكنك تعطيل حسابك الإداري الحالي.' });
+        return;
+      }
+
+      try {
+        const before = registry.getTenant(uid);
+        const updated = registry.setTenantStatus(uid, accountStatus);
+        registry.logAdminAccess({
+          adminUid: auth.uid,
+          adminEmail: auth.email,
+          actorName: auth.displayName,
+          action: accountStatus === 'suspended' ? 'SUSPEND_TENANT' : 'ACTIVATE_TENANT',
+          targetTenantUid: uid,
+          targetTenantEmail: updated.email,
+          oldValue: { accountStatus: before?.accountStatus ?? 'unknown' },
+          newValue: { accountStatus: updated.accountStatus },
+          details: `${before?.accountStatus ?? 'unknown'} -> ${updated.accountStatus}`,
+        });
+        res.json({ ok: true, tenant: updated });
+      } catch (err) {
+        res.status(400).json({ error: publicMessage(err, 'تعذر تحديث حالة الحساب.') });
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/tenants/:uid/role',
+    security.requireAuth(),
+    security.requireRole('admin'),
+    (req, res) => {
+      const auth = req.auth!;
+      const { uid } = req.params;
+      const { role } = req.body as { role?: TenantRole };
+
+      if (!isValidSafeId(uid)) {
+        res.status(400).json({ error: 'معرّف العميل غير صالح.' });
+        return;
+      }
+      if (role === 'admin') {
+        res.status(400).json({ error: 'صلاحية المدير لا تُمنح من التطبيق. أنشئ مستند admins/<uid> من Firebase Console.', code: 'ADMIN_GRANT_CONSOLE_ONLY' });
+        return;
+      }
+      if (role !== 'reviewer' && role !== 'creator') {
+        res.status(400).json({ error: 'الصلاحية غير صالحة.' });
+        return;
+      }
+
+      try {
+        const before = registry.getTenant(uid);
+        const updated = registry.setTenantRole(uid, role);
+        registry.logAdminAccess({
+          adminUid: auth.uid,
+          adminEmail: auth.email,
+          actorName: auth.displayName,
+          action: 'UPDATE_TENANT_ROLE',
+          targetTenantUid: uid,
+          targetTenantEmail: updated.email,
+          oldValue: { role: before?.role ?? 'unknown' },
+          newValue: { role: updated.role },
+          details: `role=${before?.role ?? 'unknown'} -> ${updated.role}`,
+        });
+        res.json({ ok: true, tenant: updated });
+      } catch (err) {
+        res.status(400).json({ error: publicMessage(err, 'تعذر تحديث صلاحية الحساب.') });
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/tenants/:uid/quotas',
+    security.requireAuth(),
+    security.requireRole('admin'),
+    (req, res) => {
+      const auth = req.auth!;
+      const { uid } = req.params;
+      const { quotaLimits, planTier } = req.body as {
+        quotaLimits?: Partial<TenantQuotaLimits>;
+        planTier?: PlanTier;
+      };
+
+      if (!isValidSafeId(uid)) {
+        res.status(400).json({ error: 'معرّف العميل غير صالح.' });
+        return;
+      }
+
+      if (planTier && planTier !== 'free' && planTier !== 'future') {
+        res.status(400).json({ error: 'نوع الخطة يجب أن يكون free أو future.' });
+        return;
+      }
+
+      try {
+        const before = registry.getTenant(uid);
+        const updated = registry.setTenantQuotas(uid, { quotaLimits, planTier });
+        registry.logAdminAccess({
+          adminUid: auth.uid,
+          adminEmail: auth.email,
+          actorName: auth.displayName,
+          action: 'UPDATE_TENANT_QUOTAS',
+          targetTenantUid: uid,
+          targetTenantEmail: updated.email,
+          oldValue: {
+            planTier: before?.planTier ?? 'free',
+            quotaLimits: before?.quotaLimits ?? null,
+          },
+          newValue: {
+            planTier: updated.planTier,
+            quotaLimits: updated.quotaLimits,
+          },
+          details: `plan=${updated.planTier}, maxStorageMB=${Math.round(updated.quotaLimits.maxStorageBytes / (1024 * 1024))}, maxBooks=${updated.quotaLimits.maxBooks}`,
+        });
+        res.json({ ok: true, tenant: updated });
+      } catch (err) {
+        res.status(400).json({ error: publicMessage(err, 'تعذر تحديث حدود الاستخدام.') });
+      }
+    }
+  );
+
+  registerQuranRoutes(app, security.requireAuth());
+
+  // Unknown /api paths get a JSON 404 (not the SPA page), and unexpected errors never leak server paths or stack details.
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'المسار غير موجود.' });
+  });
+  app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (res.headersSent) return next(err);
+    const e = err as { status?: number; statusCode?: number; type?: string };
+    const status = e.status ?? e.statusCode;
+    if (e.type === 'entity.too.large' || status === 413) {
+      res.status(413).json({ error: 'حجم الطلب أكبر من المسموح.' });
+    } else if (e.type === 'entity.parse.failed' || status === 400) {
+      res.status(400).json({ error: 'صيغة الطلب غير صالحة.' });
+    } else {
+      console.error('Unhandled API error:', err instanceof Error ? err.message : err);
+      res.status(500).json({ error: 'حدث خطأ غير متوقع في الخادم.' });
+    }
+  });
+
+  return app;
+}

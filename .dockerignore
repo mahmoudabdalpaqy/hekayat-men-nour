@@ -1,0 +1,12 @@
+node_modules
+dist
+.git
+.env*
+!.env.example
+data/tenants
+data/registry
+data/hf-cache
+*.log
+e2e
+firestore-debug.log
+dist-demo

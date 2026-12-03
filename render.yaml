@@ -1,0 +1,21 @@
+# Render Blueprint for a FREE test deployment. No secrets in this file: GEMINI_API_KEY is entered by the owner in the
+# Render dashboard (sync: false means Render asks for it and never stores it in git).
+services:
+  - type: web
+    name: hekayat-men-nour
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
+    autoDeploy: false
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "1"
+      # Free instance has 512 MB RAM and 0.1 CPU: no local embedding model (library search falls back to keyword + rank).
+      - key: EMBEDDING_PROVIDER
+        value: none
+      - key: DATA_DIR
+        value: /app/data
+      - key: GEMINI_API_KEY
+        sync: false
