@@ -99,6 +99,8 @@ export function aiStatus() {
     operations: Object.values(AI_OPERATIONS).map((o) => { const c = checkAiOperation(o.id); return { id: o.id, label: o.label, provider: o.provider, allowedNow: c.ok, ...(c.ok ? {} : { reason: c.reason }), counts: counts[o.id] ?? { ok: 0, blocked: 0, error: 0 } }; }),
     recent: log.slice(-20),
     device: deviceCapabilities(),
-    notBuilt: ['local model download and removal', 'Ollama connector', 'choosing a model for the device', 'scheduling and memory limits'],
+    notBuilt: ['local model download and removal', 'running any local model (nothing local is wired to a feature)', 'downloading or removing models', 'GPU detection', 'a job queue that enforces the concurrency limit'],
   };
 }
+
+export { detectOllama, recommendTier, concurrencyLimit, AI_TIERS, resolveOllamaUrl } from './localAi.ts';

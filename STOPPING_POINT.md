@@ -35,3 +35,8 @@ Env: workspace PATH=/usr/bin:/bin:$HOME/node24/bin first (ffmpeg 4.4.2); JDK21 f
 - All production imports of gemini/groq go through it; a test scans the source to keep it that way.
 - NOT built (mandate 7.2/7.3): model download/removal, Ollama connector, per-device model choice, scheduling/memory limits. Provider behaviour unchanged.
 - Gate: the earlier failures had two real causes, both fixed: (1) the orchestrator pre-gated calls that the provider code answers without a provider (no chunks, no texts) -> now it only records blocked/error; (2) server-spawning tests used random ports and left orphan server processes. Now free ports and the process tree is killed. Full npm test 256/256 three runs in a row at 0aa77b1; test:rules 86/86; tsc and lint clean.
+
+## Local AI discovery (mandate 7.2/7.3) - built 7:20 PM, read-only
+- server/ai/localAi.ts: tier list, Ollama detection (GET /api/tags only, loopback only unless OLLAMA_ALLOW_REMOTE=1), model fit and tier from RAM (estimates), concurrency limit. Admin route /api/admin/ai-local.
+- Proven: 5 tests against a real local HTTP server; route driven on the demo server (401 without auth).
+- NOT built: running any local model, download/removal (the mandate forbids automatic big downloads; no UI to offer one), GPU detection, a queue that enforces concurrencyLimit, admin UI panel. No feature uses a local model. Not tested against a real Ollama (none here).

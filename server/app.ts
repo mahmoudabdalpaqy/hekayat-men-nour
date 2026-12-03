@@ -6,7 +6,7 @@ import { buildDemoStory } from './demoStory.ts';
 import { checkAudioName, checkBookName, inspectAudioFile, inspectBookFile, UploadRejected } from './uploadInspect.ts';
 import express, { type Express } from 'express';
 import { ReaderStore, ReaderError } from './readerStore.ts';
-import { aiStatus } from './ai/AIOrchestrator.ts';
+import { aiStatus, deviceCapabilities, detectOllama, recommendTier, concurrencyLimit, AI_TIERS } from './ai/AIOrchestrator.ts';
 import { SharingStore, ShareError, SHARE_STATES, type ShareRecord, type ShareState } from './sharingStore.ts';
 import fs from 'fs';
 import multer from 'multer';
@@ -1739,6 +1739,10 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
     res.json(summary);
   });
 
+  app.get('/api/admin/ai-local', security.requireAuth(), security.requireRole('admin'), async (_req, res) => {
+    const device = deviceCapabilities();
+    res.json({ device, tiers: AI_TIERS, recommended: recommendTier(device.totalMemoryMB), concurrencyLimit: concurrencyLimit(device.totalMemoryMB, device.cpuCores), ollama: await detectOllama({ totalMemoryMB: device.totalMemoryMB }) });
+  });
   app.get('/api/admin/ai-status', security.requireAuth(), security.requireRole('admin'), (_req, res) => { res.json(aiStatus()); });
   app.get('/api/admin/zero-cost', security.requireAuth(), security.requireRole('admin'), (_req, res) => {
     res.json(zeroCostStatus());
