@@ -1,6 +1,7 @@
 import { useI18n } from '../i18n';
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, ExternalLink, FileText, X } from 'lucide-react';
+import { ReaderTools } from './ReaderTools';
 import { authFetch, getFreshIdToken, useAuthorizedMediaUrl } from '../lib/apiClient';
 
 interface PagePayload {
@@ -30,6 +31,13 @@ export function SourcePageModal({ bookId, initialPage, onClose }: SourcePageModa
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [pdfRenderError, setPdfRenderError] = useState<string | null>(null);
   const authorizedFileUrl = useAuthorizedMediaUrl(data?.fileUrl);
+
+  // Reading place is saved only when the reader turns a page on purpose, so opening a search hit does not move "continue reading".
+  const savePosition = (p: number) => {
+    if (!bookId) return;
+    void authFetch('/api/reader/progress', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bookId, page: p }) }).catch(() => undefined);
+  };
+  const goTo = (p: number) => { setPageNum(p); savePosition(p); };
 
   useEffect(() => {
     setPageNum(Math.max(1, initialPage || 1));
@@ -161,7 +169,7 @@ export function SourcePageModal({ bookId, initialPage, onClose }: SourcePageModa
             <button
               type="button"
               disabled={pageNum <= 1}
-              onClick={() => setPageNum((p) => Math.max(1, p - 1))}
+              onClick={() => goTo(Math.max(1, pageNum - 1))}
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#E4E6E1] dark:border-[#243530] bg-white dark:bg-[#16211E] disabled:opacity-40"
             >
               <ChevronRight className="w-3.5 h-3.5" />
@@ -170,7 +178,7 @@ export function SourcePageModal({ bookId, initialPage, onClose }: SourcePageModa
             <button
               type="button"
               disabled={Boolean(data && pageNum >= data.totalPages)}
-              onClick={() => setPageNum((p) => p + 1)}
+              onClick={() => goTo(pageNum + 1)}
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#E4E6E1] dark:border-[#243530] bg-white dark:bg-[#16211E] disabled:opacity-40"
             >
               <span>{t('next')}</span>
@@ -213,6 +221,7 @@ export function SourcePageModal({ bookId, initialPage, onClose }: SourcePageModa
               </div>
             </div>
           )}
+          {bookId && !error && data && <div className="mt-6"><ReaderTools bookId={bookId} page={pageNum} onGoTo={goTo} /></div>}
         </div>
       </div>
     </div>

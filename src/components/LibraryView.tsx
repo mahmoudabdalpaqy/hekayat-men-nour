@@ -44,6 +44,31 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
   const [aiGenerated, setAiGenerated] = useState(false);
   // Book summaries need an external AI. While the zero-cost lock is on there is no summary feature, so no button.
   const [summaryAvailable, setSummaryAvailable] = useState(false);
+  // Personal library organisation: folders, reading place, per-book export. All stored per user on the server.
+  const [rdr, setRdr] = useState<{ folders: Array<{ id: string; name: string }>; bookFolders: Record<string, string>; progress: Record<string, { page: number }> }>({ folders: [], bookFolders: {}, progress: {} });
+  const [folderFilter, setFolderFilter] = useState<string>('all');
+  const [newFolder, setNewFolder] = useState('');
+  const [rdrMsg, setRdrMsg] = useState<string | null>(null);
+  const loadRdr = async () => { try { const r = await authFetch('/api/reader/state'); if (r.ok) setRdr(await r.json()); } catch { /* offline: folders stay as they were */ } };
+  useEffect(() => { void loadRdr(); }, [books.length]);
+  const rdrCall = async (method: string, url: string, body?: unknown) => {
+    setRdrMsg(null);
+    try {
+      const r = await authFetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+      if (!r.ok) { const j = (await r.json().catch(() => ({}))) as { error?: string }; throw new Error(j.error || t('rd_err')); }
+      await loadRdr(); return true;
+    } catch (e) { setRdrMsg(e instanceof Error ? e.message : t('rd_err')); return false; }
+  };
+  const exportBook = async (bookId: string, format: 'json' | 'txt') => {
+    setRdrMsg(null);
+    try {
+      const r = await authFetch(`/api/library/book/${encodeURIComponent(bookId)}/export${format === 'txt' ? '?format=txt' : ''}`);
+      if (!r.ok) throw new Error(t('rd_err'));
+      const url = URL.createObjectURL(await r.blob());
+      const a = document.createElement('a'); a.href = url; a.download = `book-${bookId}.${format}`; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (e) { setRdrMsg(e instanceof Error ? e.message : t('rd_err')); }
+  };
   useEffect(() => { fetch('/api/health').then((r) => r.json()).then((h) => setSummaryAvailable(h?.zeroCostLocked === false)).catch(() => setSummaryAvailable(false)); }, []);
   const [insufficientEvidence, setInsufficientEvidence] = useState(false);
   const [searchResults, setSearchResults] = useState<RagMatch[]>([]);
@@ -588,6 +613,18 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
           <span className="text-xs text-[#5E6D66] tabular-nums">{t('dash_sub_books',{n: books.length})}</span>
         </div>
 
+        <div data-testid="lib-folders" className="flex flex-wrap items-center gap-2 px-4 py-3 border-b border-[#E4E6E1] dark:border-[#243530] text-xs">
+          <button type="button" onClick={() => setFolderFilter('all')} className={`px-2.5 py-1 rounded border ${folderFilter === 'all' ? 'bg-[#0D5C46] text-white' : 'border-[#E4E6E1] dark:border-[#243530]'}`}>{t('lib_all_books')}</button>
+          {rdr.folders.map((f) => (
+            <span key={f.id} className="inline-flex items-center gap-1">
+              <button type="button" onClick={() => setFolderFilter(f.id)} className={`px-2.5 py-1 rounded border ${folderFilter === f.id ? 'bg-[#0D5C46] text-white' : 'border-[#E4E6E1] dark:border-[#243530]'}`}>{f.name}</button>
+              <button type="button" aria-label={t('lib_folder_delete')} title={t('lib_folder_delete')} onClick={() => { if (window.confirm(t('lib_folder_delete_confirm'))) { if (folderFilter === f.id) setFolderFilter('all'); void rdrCall('DELETE', `/api/reader/folders/${f.id}`); } }} className="text-[#5E6D66] hover:text-red-600">×</button>
+            </span>
+          ))}
+          <input data-testid="lib-new-folder" value={newFolder} onChange={(e) => setNewFolder(e.target.value)} maxLength={80} placeholder={t('lib_folder_new_ph')} className="rounded border border-[#E4E6E1] dark:border-[#243530] bg-transparent px-2 py-1" />
+          <button type="button" data-testid="lib-add-folder" disabled={!newFolder.trim()} onClick={async () => { if (await rdrCall('POST', '/api/reader/folders', { name: newFolder })) setNewFolder(''); }} className="px-2.5 py-1 rounded border border-[#E4E6E1] dark:border-[#243530] disabled:opacity-40">{t('lib_folder_add')}</button>
+          {rdrMsg && <span role="alert" className="text-red-700 dark:text-red-300">{rdrMsg}</span>}
+        </div>
         {books.length === 0 ? (
           <div className="py-14 px-6 text-center space-y-3">
             <BookOpen className="w-9 h-9 mx-auto text-[#5E6D66] opacity-40" />
@@ -616,7 +653,7 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E4E6E1] dark:divide-[#243530]">
-                {books.map((book) => (
+                {books.filter((b) => folderFilter === 'all' || rdr.bookFolders[b.id] === folderFilter).map((book) => (
                   <tr key={book.id} className="hover:bg-[#F8F8F6]/70 dark:hover:bg-[#111B18]/60">
                     <td className="py-3 px-4">
                       <p className="font-semibold text-[#14201B] dark:text-[#F1F5F3]">{book.title}</p>
@@ -641,6 +678,17 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
                         >
                           {t('lib_browse')}
                         </button>
+                        {rdr.progress[book.id] && (
+                          <button type="button" data-testid="lib-continue" onClick={() => onOpenPage(book.id, rdr.progress[book.id].page)} className="text-xs font-medium text-[#0D5C46] dark:text-[#34D399] hover:underline cursor-pointer">
+                            {t('lib_continue')} ({t('rd_page')} {rdr.progress[book.id].page})
+                          </button>
+                        )}
+                        <select aria-label={t('lib_folder')} data-testid="lib-book-folder" value={rdr.bookFolders[book.id] ?? ''} onChange={(e) => void rdrCall('PUT', '/api/reader/book-folder', { bookId: book.id, folderId: e.target.value || null })} className="max-w-[110px] rounded border border-[#E4E6E1] dark:border-[#243530] bg-transparent text-xs py-0.5">
+                          <option value="">{t('lib_no_folder')}</option>
+                          {rdr.folders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                        </select>
+                        <button type="button" data-testid="lib-export-json" onClick={() => void exportBook(book.id, 'json')} className="text-xs text-[#0D5C46] dark:text-[#34D399] hover:underline cursor-pointer">{t('lib_export_json')}</button>
+                        <button type="button" data-testid="lib-export-txt" onClick={() => void exportBook(book.id, 'txt')} className="text-xs text-[#0D5C46] dark:text-[#34D399] hover:underline cursor-pointer">{t('lib_export_txt')}</button>
                         {summaryAvailable && <button
                           type="button"
                           disabled={summarizingId === book.id}
