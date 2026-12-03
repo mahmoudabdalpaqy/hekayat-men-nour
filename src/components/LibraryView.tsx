@@ -2,6 +2,8 @@ import { useI18n } from '../i18n';
 import React, { useEffect, useState } from 'react';
 import { BookOpen, ExternalLink, FileUp, Loader2, Search, Trash2 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { useDraft } from '../hooks/useDraft';
+import { DraftStatus } from './DraftStatus';
 import { useStudioData } from '../contexts/StudioDataContext';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { authFetch } from '../lib/apiClient';
@@ -120,6 +122,15 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
   const [copyrightConfirmed, setCopyrightConfirmed] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+
+  // The book fields are saved as a draft. The FILE itself is never saved (docs/DRAFTS_POLICY.md): after a reload the user picks it again.
+  const draft = useDraft({
+    uid: user?.uid,
+    id: 'library-upload',
+    value: { title, author, category, publisher, edition, publishYear, volumesCount, language },
+    apply: (d) => { setTitle(d.title ?? ''); setAuthor(d.author ?? ''); if (d.category) setCategory(d.category); setPublisher(d.publisher ?? ''); setEdition(d.edition ?? ''); setPublishYear(d.publishYear ?? ''); setVolumesCount(d.volumesCount || 1); setLanguage(d.language || 'العربية'); setShowUploadForm(true); },
+    isPristine: (v) => !v.title.trim() && !v.author.trim() && !v.publisher.trim() && !v.edition.trim() && !v.publishYear.trim(),
+  });
 
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -287,6 +298,7 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
           onSubmit={handleUpload}
           className="bg-white dark:bg-[#16211E] border border-[#E4E6E1] dark:border-[#243530] rounded-xl p-6 space-y-5"
         >
+          <DraftStatus draft={draft} />
           <div className="border-b border-[#E4E6E1] dark:border-[#243530] pb-3">
             <h3 className="text-lg font-bold text-[#14201B] dark:text-[#F1F5F3]">{t('lib_form_title')}</h3>
             <p className="text-xs text-[#5E6D66] dark:text-[#98ABA3]">
