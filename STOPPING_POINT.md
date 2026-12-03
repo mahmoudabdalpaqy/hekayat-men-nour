@@ -1,6 +1,6 @@
-# STOPPING POINT
-Last finished (all committed, 187/187 tests, typecheck+lint clean): Phase 1; 6.1 lock refuses; 6.3 rate-limit policy + per-account limiter; ZERO_COST_LOCKED v1; MOBILE_ACCEPTANCE.md.
-He REORDERED (14:08): drafts first. Order now: docs/DRAFTS_POLICY.md -> server draft store (per-draft versioned, temp+fsync+verify+rename, manifest rename, ring of 5, If-Match revision, per-draft lock) + /api/drafts -> client IndexedDB layer (atomic txn, head pointer, checksum, offline queue, sync) -> Arabic save-state UI -> tests (forced close, kill, restart, offline->online, concurrent saves, save during restore, failed write keeps old copy, Arabic status render). ONLY AFTER those pass: rest of storage, 6.2 quotas, local AI etc.
-No automatic deletion of drafts; only pruning older versions beyond 5 after a newer is verified.
-Pending decision to surface to him: ZERO_COST_ALLOW_EXTERNAL=gemini needed for his key.
-Env: PATH=$HOME/node24/bin:$HOME/jdk21/bin:$PATH JAVA_HOME=$HOME/jdk21. Backup zips to /downloads and to main at gates. Never push/deploy.
+# STOPPING POINT (updated after storage/quotas commit)
+Done, committed on dev/v6.3, 212/212 tests, typecheck+lint clean, rules 86/86 (at c7cb14f):
+Phase 1 baseline; 6.1 lock; 6.3 rate limit; ZERO_COST_LOCKED v1; drafts server+client+UI (docs/DRAFTS_TEST_REPORT.md); mobile touch/header/drawer fixes (M15/M16, scripts/mobile-measure.mjs); 6.2 decision single-instance + tests; atomic writes for library index, starter index, commons image+credit, TTS wav (docs/STORAGE_AUDIT.md).
+Known gaps: multer partial upload not cleaned after a kill; tenant secret file non-atomic at first creation; library upload form not wired to drafts; video tests depend on ffmpeg version (8.1 fails 3); no Windows/phone run.
+NEXT: Gemini zero-cost PROOF (his demand): settings+code that make a paid call impossible, safe stop at free-quota exhaustion, demonstrated. Key stays LOCKED, never set ZERO_COST_ALLOW_EXTERNAL. Needs real termsVerifiedAt dates, per-user consent, local fallbacks. Then local AI (i5/8GB, no GPU: measure), library/OCR, summarisation with citations.
+Env: workspace PATH=/usr/bin:/bin:$HOME/node24/bin first (ffmpeg 4.4.2); JDK21 for test:rules. Never push/deploy. Zips to /downloads and to main at gates. Drive the real build in headless Chrome for anything called done.

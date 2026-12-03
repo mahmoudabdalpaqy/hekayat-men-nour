@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { writeFileAtomic } from './atomicFile.ts';
 import path from 'path';
 import mammoth from 'mammoth';
 import { embedLocal, LOCAL_EMBEDDING_MODEL_ID } from './localEmbeddings.ts';
@@ -289,7 +290,7 @@ export async function indexUploadedBook(params: {
   };
 
   const indexFilePath = path.join(tenantDirs.indexes, `${params.bookId}.json`);
-  fs.writeFileSync(indexFilePath, JSON.stringify(indexData), 'utf8');
+  writeFileAtomic(indexFilePath, JSON.stringify(indexData));
 
   return {
     totalPages,

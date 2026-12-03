@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { writeFileAtomic } from './atomicFile.ts';
 import path from 'node:path';
 import {
   DATA_DIR,
@@ -71,7 +72,7 @@ export async function ensureStarterLibrary(
     idx.licence = entry.licence;
     idx.sourceUrl = entry.source;
     idx.sourceName = entry.sourceName;
-    fs.writeFileSync(idxPath, JSON.stringify(idx), 'utf8');
+    writeFileAtomic(idxPath, JSON.stringify(idx));
     indexed.push(entry.id);
   }
   return { indexed, skipped };

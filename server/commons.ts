@@ -1,4 +1,5 @@
 import { PublicError } from './publicError.ts';
+import { writeFileAtomic } from './atomicFile.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Type } from '@google/genai';
@@ -201,11 +202,11 @@ export async function importCommonsImage(params: {
   if (!check.ok) throw new PublicError(`رُفضت الصورة بسياسة عدم التجسيد (${check.reason}).`);
   fs.mkdirSync(params.imagesDir, { recursive: true });
   const fileName = `commons_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${isPng ? 'png' : 'jpg'}`;
-  fs.writeFileSync(path.join(params.imagesDir, fileName), buf);
-  fs.writeFileSync(
+  // credit first: an image must never exist without its credit/licence record
+  writeFileAtomic(
     path.join(params.imagesDir, `${fileName}.credit.json`),
-    JSON.stringify({ title: cand.title, credit: cand.credit, license: cand.license, licenseUrl: cand.licenseUrl, sourcePageUrl: cand.sourcePageUrl }),
-    'utf8'
+    JSON.stringify({ title: cand.title, credit: cand.credit, license: cand.license, licenseUrl: cand.licenseUrl, sourcePageUrl: cand.sourcePageUrl })
   );
+  writeFileAtomic(path.join(params.imagesDir, fileName), buf);
   return { fileName, credit: cand.credit, license: cand.license, licenseUrl: cand.licenseUrl, sourcePageUrl: cand.sourcePageUrl };
 }

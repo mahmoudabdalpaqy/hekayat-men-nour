@@ -1,4 +1,5 @@
 import { publicMessage } from './publicError.ts';
+import { writeFileAtomic } from './atomicFile.ts';
 import { isDemoMode } from './demoMode.ts';
 import { buildDemoStory } from './demoStory.ts';
 import { checkAudioName, checkBookName, inspectAudioFile, inspectBookFile, UploadRejected } from './uploadInspect.ts';
@@ -1283,7 +1284,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
       const tenantDirs = registry.getTenantDirs(auth.uid);
       const fileName = `tts_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.wav`;
       const filePath = path.join(tenantDirs.audio, fileName);
-      fs.writeFileSync(filePath, wavBuffer);
+      writeFileAtomic(filePath, wavBuffer);
 
       registry.registerMediaAsset({
         mediaType: 'audio',
