@@ -452,6 +452,7 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
                 className="rounded border-[#E4E6E1]"
               />
               <span>{t('lib_f_ocr')}</span>
+              {!summaryAvailable && <span data-testid="lib-summary-off" className="text-amber-800 dark:text-amber-300">{t('lib_summary_off')}</span>}
               {aiOff && <span data-testid="lib-ocr-off" className="text-amber-800 dark:text-amber-300">{t('lib_ocr_off')}</span>}
             </label>
 
@@ -777,14 +778,14 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
                   >
                     {t('browse')}
                   </button>
-                  <button
+                  {summaryAvailable && <button
                     type="button"
                     disabled={!b.ready || summarizingId === b.bookId}
                     onClick={() => void summarizeBook(b.bookId, b.title)}
                     className="text-xs font-medium text-[#0D5C46] dark:text-[#34D399] hover:underline cursor-pointer disabled:opacity-50"
                   >
                     {summarizingId === b.bookId ? t('summarizing') : t('summarize_short')}
-                  </button>
+                  </button>}
                   <a href={b.sourceUrl} target="_blank" rel="noreferrer" className="text-xs underline opacity-70" title={b.licence}>
                     {t('lib_source_license')}
                   </a>

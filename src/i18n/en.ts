@@ -467,6 +467,7 @@ export const en: Record<keyof typeof ar, string> = {
   sh_s_published: 'Published',
   sh_s_rejected: 'Rejected',
   sh_s_withdrawn: 'Withdrawn',
+  lib_summary_off: 'Book summaries are not available. No model has been shown to summarise without inventing or misattributing text, so there is no summary. What works is search with cited passages and page numbers.',
   lib_ocr_off: 'Reading scanned books (OCR) is switched off by the zero-cost lock. A scan with no text layer cannot be added now.',
   lib_all_books: 'All books',
   lib_folder_delete: 'Delete folder (books stay)',

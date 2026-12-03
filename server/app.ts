@@ -914,6 +914,10 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   // Grounded summary of one of the caller's own indexed books (page-cited, tenant-isolated)
   app.post('/api/library/book/:bookId/summarize', security.requireAuth(), async (req, res) => {
     try {
+      if (isZeroCostLocked()) {
+        res.status(403).json({ error: 'تلخيص الكتب غير متاح: لم يثبت أن أي نموذج يلخص دون اختلاق، وقفل الصفر تكلفة مفعّل.' });
+        return;
+      }
       const auth = req.auth!;
       const { bookId } = req.params;
       if (!isValidSafeId(bookId)) {

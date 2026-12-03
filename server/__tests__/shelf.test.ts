@@ -89,4 +89,12 @@ describe('public book shelf (metadata and a link, never the file)', () => {
       assert.equal((await t.call('bob', 'GET', '/api/shelf')).j.books.length, 0);
     } finally { t.close(); }
   });
+
+  it('book summaries are refused under the zero-cost lock (no summary feature until a model is proven)', async () => {
+    const t = await setup();
+    try {
+      const r = await t.call('alice', 'POST', '/api/library/book/some-book/summarize');
+      assert.equal(r.status, 403);
+    } finally { t.close(); fs.rmSync(t.tmp, { recursive: true, force: true }); }
+  });
 });

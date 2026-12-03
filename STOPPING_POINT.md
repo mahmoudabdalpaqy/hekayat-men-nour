@@ -54,3 +54,10 @@ Env: workspace PATH=/usr/bin:/bin:$HOME/node24/bin first (ffmpeg 4.4.2); JDK21 f
 - NOT verified: the server does not check the book exists in the owner's library or that the licence is true (the reviewer is the check). Demo cannot test server-side library reading.
 - NOT built: BookDiscoveryAdapter (mandate 8.3, search of open legal sources).
 - Gate: npm test 276/276, test:rules 86/86, tsc and lint clean.
+
+## Summarisation status (mandate 10) - 7:44 PM
+- There is no summary feature. Gemini is locked; no local model has answered a prompt; nothing has been shown to summarise without inventing or misattributing text.
+- Found and fixed a real gap: the per-book "summarize" button in the shared-books list was not hidden under the lock (3 buttons visible in Chrome). Now hidden (Chrome: 0 buttons). The server route /api/library/book/:id/summarize now returns 403 under the lock (test added).
+- Library shows a visible Arabic/English note that summaries are unavailable (data-testid lib-summary-off, seen in Chrome). Arabic doc: docs/SUMMARISATION_STATUS_AR.md.
+- Cited-passage search is unchanged and is what ships (docs/SEARCH_RELEVANCE.md).
+- Gate: npm test 277/277, tsc and lint clean. test:rules not re-run (no rules change; 86/86 at 33b2327).
