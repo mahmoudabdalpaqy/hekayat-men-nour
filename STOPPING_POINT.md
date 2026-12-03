@@ -40,3 +40,10 @@ Env: workspace PATH=/usr/bin:/bin:$HOME/node24/bin first (ffmpeg 4.4.2); JDK21 f
 - server/ai/localAi.ts: tier list, Ollama detection (GET /api/tags only, loopback only unless OLLAMA_ALLOW_REMOTE=1), model fit and tier from RAM (estimates), concurrency limit. Admin route /api/admin/ai-local.
 - Proven: 5 tests against a real local HTTP server; route driven on the demo server (401 without auth).
 - NOT built: running any local model, download/removal (the mandate forbids automatic big downloads; no UI to offer one), GPU detection, a queue that enforces concurrencyLimit, admin UI panel. No feature uses a local model. Not tested against a real Ollama (none here).
+
+## Queue, model panel, owner-pressed download/delete - 7:27 PM
+- jobQueue.ts enforces the limit on every AI call (test caught a real over-release bug). Admin panel LocalAiPanel: name, size, fit, free disk, what delete frees. Pull/delete only via owner buttons; size must be shown and confirmed; cap 3 GB; disk check.
+- Proven: 6+5 unit tests with fake Ollama/registry (delete frees real disk in the test), Chrome run scripts/local-ai-browser.mjs (no pull before the button, huge model refused with no pull, pull once, delete). Chrome found a real bug (registry address ignored process env), fixed + tested.
+- In the Chrome run "space freed" read 0.00 GB because the fake Ollama deletes no file; real freeing is proven only in the unit test.
+- docs/LOCAL_AI.md: status is detection and recommendation only; no model has answered a prompt; CPU-only assumption, no GPU probe.
+- Gate: npm test 272/272, tsc and lint clean. test:rules not re-run (no rules changes).

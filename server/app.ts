@@ -6,6 +6,7 @@ import { buildDemoStory } from './demoStory.ts';
 import { checkAudioName, checkBookName, inspectAudioFile, inspectBookFile, UploadRejected } from './uploadInspect.ts';
 import express, { type Express } from 'express';
 import { ReaderStore, ReaderError } from './readerStore.ts';
+import { lookupModelSize, pullModel, deleteModel, freeDiskBytes, ollamaModelsDir, ModelError, MAX_MODEL_BYTES } from './ai/localModels.ts';
 import { aiStatus, deviceCapabilities, detectOllama, recommendTier, concurrencyLimit, AI_TIERS } from './ai/AIOrchestrator.ts';
 import { SharingStore, ShareError, SHARE_STATES, type ShareRecord, type ShareState } from './sharingStore.ts';
 import fs from 'fs';
@@ -1741,7 +1742,21 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
 
   app.get('/api/admin/ai-local', security.requireAuth(), security.requireRole('admin'), async (_req, res) => {
     const device = deviceCapabilities();
-    res.json({ device, tiers: AI_TIERS, recommended: recommendTier(device.totalMemoryMB), concurrencyLimit: concurrencyLimit(device.totalMemoryMB, device.cpuCores), ollama: await detectOllama({ totalMemoryMB: device.totalMemoryMB }) });
+    res.json({ device, tiers: AI_TIERS, recommended: recommendTier(device.totalMemoryMB), concurrencyLimit: concurrencyLimit(device.totalMemoryMB, device.cpuCores), ollama: await detectOllama({ totalMemoryMB: device.totalMemoryMB }), disk: { modelsDir: ollamaModelsDir(), freeBytes: freeDiskBytes(ollamaModelsDir()) }, maxModelBytes: MAX_MODEL_BYTES, assumes: 'CPU فقط؛ لا يُفحص أي GPU' });
+  });
+  const modelErr = (res: express.Response, e: unknown) => {
+    if (e instanceof ModelError) return res.status(e.status).json({ error: e.message });
+    return res.status(500).json({ error: 'خطأ غير متوقع' });
+  };
+  // Owner-pressed only. Nothing here is called by any other code path.
+  app.post('/api/admin/ai-local/size', security.requireAuth(), security.requireRole('admin'), async (req, res) => {
+    try { const name = String(req.body?.name ?? ''); const sizeBytes = await lookupModelSize(name); res.json({ name, sizeBytes, freeBytes: freeDiskBytes(ollamaModelsDir()), tooLarge: sizeBytes > MAX_MODEL_BYTES }); } catch (e) { modelErr(res, e); }
+  });
+  app.post('/api/admin/ai-local/pull', security.requireAuth(), security.requireRole('admin'), async (req, res) => {
+    try { res.json(await pullModel({ name: String(req.body?.name ?? ''), confirmedSizeBytes: Number(req.body?.confirmedSizeBytes) })); } catch (e) { modelErr(res, e); }
+  });
+  app.post('/api/admin/ai-local/delete', security.requireAuth(), security.requireRole('admin'), async (req, res) => {
+    try { res.json(await deleteModel({ name: String(req.body?.name ?? '') })); } catch (e) { modelErr(res, e); }
   });
   app.get('/api/admin/ai-status', security.requireAuth(), security.requireRole('admin'), (_req, res) => { res.json(aiStatus()); });
   app.get('/api/admin/zero-cost', security.requireAuth(), security.requireRole('admin'), (_req, res) => {
