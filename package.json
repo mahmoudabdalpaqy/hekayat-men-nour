@@ -17,7 +17,8 @@
     "typecheck": "tsc --noEmit",
     "check": "npm run typecheck && npm run lint",
     "build:demo": "vite build --mode demo",
-    "demo": "npm run build:demo && cross-env DEMO_MODE=1 EMBEDDING_PROVIDER=none tsx server.ts"
+    "demo": "npm run build:demo && cross-env DEMO_MODE=1 EMBEDDING_PROVIDER=none tsx server.ts",
+    "demo:semantic": "npm run build:demo && cross-env DEMO_MODE=1 EMBEDDING_PROVIDER=local tsx server.ts"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",
