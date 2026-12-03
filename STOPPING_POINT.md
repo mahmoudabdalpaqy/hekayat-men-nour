@@ -34,4 +34,4 @@ Env: workspace PATH=/usr/bin:/bin:$HOME/node24/bin first (ffmpeg 4.4.2); JDK21 f
 - server/ai/AIOrchestrator.ts: operation list, zero-cost gate before any provider call, call log, aiStatus (admin route /api/admin/ai-status), deviceCapabilities (cores/RAM only, no GPU check).
 - All production imports of gemini/groq go through it; a test scans the source to keep it that way.
 - NOT built (mandate 7.2/7.3): model download/removal, Ollama connector, per-device model choice, scheduling/memory limits. Provider behaviour unchanged.
-- Gate note: full `npm test` run twice at this commit gave 5 failures then 1 failure, all in instance-lock process tests; that file passes alone (5/5). Looks load-related, not yet proven; re-check.
+- Gate: the earlier failures had two real causes, both fixed: (1) the orchestrator pre-gated calls that the provider code answers without a provider (no chunks, no texts) -> now it only records blocked/error; (2) server-spawning tests used random ports and left orphan server processes. Now free ports and the process tree is killed. Full npm test 256/256 three runs in a row at 0aa77b1; test:rules 86/86; tsc and lint clean.
