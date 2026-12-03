@@ -1,3 +1,4 @@
+import net from 'node:net';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -129,10 +130,11 @@ describe('deploy configuration', () => {
     assert.doesNotMatch(src, /^import .* from 'vite'/m);
   });
   it('the real server process starts on the PORT given, answers /healthz and /readyz, with a fresh DATA_DIR', async () => {
-    const port = 38000 + Math.floor(Math.random() * 1000);
+    const port = await new Promise<number>((res) => { const srv = net.createServer(); srv.listen(0, '127.0.0.1', () => { const p = (srv.address() as net.AddressInfo).port; srv.close(() => res(p)); }); });
     const child = spawn('npx', ['tsx', 'server.ts'], {
       env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', PORT: String(port), NODE_ENV: 'production', EMBEDDING_PROVIDER: 'none', IMAGE_APPROVAL_SECRET: 'x'.repeat(40), DATA_DIR: path.join(tmp, 'clean-data') },
       stdio: 'ignore',
+      detached: true, // so the whole npx -> tsx -> node tree can be killed, not just npx
     });
     try {
       let ok = false;
@@ -145,7 +147,7 @@ describe('deploy configuration', () => {
       assert.ok([200, 503].includes(ready.status));
       const body = (await ready.json()) as { checks: { dataDirWritable: boolean; uiBuilt: boolean } };
       assert.equal(body.checks.uiBuilt, fs.existsSync('dist/index.html'));
-    } finally { child.kill('SIGTERM'); }
+    } finally { try { if (child.pid) process.kill(-child.pid, 'SIGKILL'); } catch { /* already gone */ } }
   });
   it('no secrets in tracked files and the Docker build files', () => {
     // Works with or without .git (a zip export has none): falls back to walking the tree.
