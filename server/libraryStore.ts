@@ -3,7 +3,7 @@ import { writeFileAtomic } from './atomicFile.ts';
 import path from 'path';
 import mammoth from 'mammoth';
 import { embedLocal, LOCAL_EMBEDDING_MODEL_ID } from './localEmbeddings.ts';
-import { embedTexts, ocrPdfWithGemini, type UsageMetrics } from './gemini.ts';
+import { embedTexts, ocrPdfWithGemini, type UsageMetrics } from './ai/AIOrchestrator.ts';
 import {
   ensureTenantDirectories,
   getTenantPaths,

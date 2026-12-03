@@ -1,5 +1,5 @@
-import { Type } from '@google/genai';
-import { getGeminiClient, type UsageMetrics } from './gemini.ts';
+import { Type } from './ai/AIOrchestrator.ts';
+import { getGeminiClient, type UsageMetrics } from './ai/AIOrchestrator.ts';
 import { MODELS } from './models.ts';
 import { hybridSearchLibrary, normalizeArabic } from './libraryStore.ts';
 

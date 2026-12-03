@@ -2,9 +2,9 @@ import { PublicError } from './publicError.ts';
 import { writeFileAtomic } from './atomicFile.ts';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Type } from '@google/genai';
+import { Type } from './ai/AIOrchestrator.ts';
 import { externalImageMetadataIsSafe, textViolatesDepictionPolicy } from './depictionPolicy.ts';
-import { getGeminiClient } from './gemini.ts';
+import { getGeminiClient } from './ai/AIOrchestrator.ts';
 import { MODELS } from './models.ts';
 
 const API = 'https://commons.wikimedia.org/w/api.php';
