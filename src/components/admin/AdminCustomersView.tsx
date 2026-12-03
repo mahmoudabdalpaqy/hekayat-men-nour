@@ -204,7 +204,7 @@ export function AdminCustomersView({ initialInspectUid, onClearInitialInspect }:
       {actionError && (
         <div className="p-3.5 rounded-xl border border-red-200 dark:border-red-900 bg-red-50/80 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300 flex items-center justify-between">
           <span>{actionError}</span>
-          <button type="button" onClick={() => setActionError(null)} className="cursor-pointer">
+          <button type="button" onClick={() => setActionError(null)} className="cursor-pointer inline-flex items-center justify-center min-w-[44px] min-h-[44px]" aria-label="إغلاق">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -216,7 +216,7 @@ export function AdminCustomersView({ initialInspectUid, onClearInitialInspect }:
             <CheckCircle2 className="w-4 h-4" />
             {actionNotice}
           </span>
-          <button type="button" onClick={() => setActionNotice(null)} className="cursor-pointer">
+          <button type="button" onClick={() => setActionNotice(null)} className="cursor-pointer inline-flex items-center justify-center min-w-[44px] min-h-[44px]" aria-label="إغلاق">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -519,7 +519,7 @@ export function AdminCustomersView({ initialInspectUid, onClearInitialInspect }:
               <button
                 type="button"
                 onClick={() => setEditingQuotaTenant(null)}
-                className="p-1.5 rounded-lg hover:bg-[#F3F4F1] dark:hover:bg-[#1E2E29]"
+                className="p-1.5 rounded-lg hover:bg-[#F3F4F1] dark:hover:bg-[#1E2E29] inline-flex items-center justify-center min-w-[44px] min-h-[44px]" aria-label="إغلاق"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -681,7 +681,7 @@ export function AdminCustomersView({ initialInspectUid, onClearInitialInspect }:
               <button
                 type="button"
                 onClick={() => setProfileInspection(null)}
-                className="p-1.5 rounded-lg hover:bg-[#F3F4F1] dark:hover:bg-[#1E2E29] cursor-pointer"
+                className="p-1.5 rounded-lg hover:bg-[#F3F4F1] dark:hover:bg-[#1E2E29] cursor-pointer inline-flex items-center justify-center min-w-[44px] min-h-[44px]" aria-label="إغلاق"
               >
                 <X className="w-5 h-5" />
               </button>
