@@ -2,6 +2,8 @@ import os from 'node:os';
 import * as g from '../gemini.ts';
 import { checkExternal } from '../costPolicy.ts';
 import { PublicError } from '../publicError.ts';
+import { AiJobQueue } from './jobQueue.ts';
+import { concurrencyLimit as deviceLimit } from './localAi.ts';
 
 /**
  * The one door to AI providers (mandate 7.1). THIN on purpose: it does not change what any provider does.
@@ -28,6 +30,8 @@ export const AI_OPERATIONS: Record<string, AiOperation> = {
 
 export interface AiRecord { op: string; provider: AiProvider; outcome: 'ok' | 'blocked' | 'error'; at: string; ms: number; reason?: string }
 const LOG_MAX = 200;
+/** Every AI operation goes through this queue. Limit: AI_MAX_CONCURRENCY if set, else from this device's RAM and cores. */
+export const aiQueue = new AiJobQueue((() => { const e = Number(process.env.AI_MAX_CONCURRENCY); return Number.isInteger(e) && e >= 1 ? e : deviceLimit(Math.round(os.totalmem() / 1048576), os.cpus().length); })());
 const log: AiRecord[] = [];
 const counts: Record<string, { ok: number; blocked: number; error: number }> = {};
 function record(r: AiRecord): void {
@@ -59,7 +63,7 @@ function gate(op: string): AiProvider {
 function wrap<A extends unknown[], R>(op: string, fn: (...a: A) => Promise<R>): (...a: A) => Promise<R> {
   return async (...a: A): Promise<R> => {
     const provider = AI_OPERATIONS[op]?.provider ?? 'none'; const t0 = Date.now();
-    try { const r = await fn(...a); record({ op, provider, outcome: 'ok', at: new Date().toISOString(), ms: Date.now() - t0 }); return r; }
+    try { const r = await aiQueue.run(() => fn(...a)); record({ op, provider, outcome: 'ok', at: new Date().toISOString(), ms: Date.now() - t0 }); return r; }
     catch (e) {
       const msg = e instanceof Error ? e.message : 'error';
       record({ op, provider, outcome: /قفل الصفر تكلفة/.test(msg) ? 'blocked' : 'error', at: new Date().toISOString(), ms: Date.now() - t0, reason: msg.slice(0, 200) });
@@ -99,7 +103,8 @@ export function aiStatus() {
     operations: Object.values(AI_OPERATIONS).map((o) => { const c = checkAiOperation(o.id); return { id: o.id, label: o.label, provider: o.provider, allowedNow: c.ok, ...(c.ok ? {} : { reason: c.reason }), counts: counts[o.id] ?? { ok: 0, blocked: 0, error: 0 } }; }),
     recent: log.slice(-20),
     device: deviceCapabilities(),
-    notBuilt: ['local model download and removal', 'running any local model (nothing local is wired to a feature)', 'downloading or removing models', 'GPU detection', 'a job queue that enforces the concurrency limit'],
+    queue: aiQueue.state,
+    notBuilt: ['local model download and removal', 'running any local model (nothing local is wired to a feature)', 'downloading or removing models', 'GPU detection', 'queueing for any local model (the queue exists and is applied to every AI call)'],
   };
 }
 
