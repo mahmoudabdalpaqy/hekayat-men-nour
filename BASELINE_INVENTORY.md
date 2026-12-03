@@ -96,3 +96,6 @@ External services in code: Gemini (text, TTS, embeddings), Groq (text, second pr
 - No encyclopedia, academy, publishing state machine (Draft, Pending Review, Approved...), reporting of content.
 - Rate-limit fallback when Firestore is down is a plain local limiter with no explicit policy.
 - 3 npm audit findings (1 critical) not yet triaged.
+
+## Mobile status (as of 3 Dec 2026, from code reading only; nothing here was run on a phone)
+Mobile responsive UI, PWA install on Android/iOS, phone file upload, camera, draft recovery, offline recovery, storage guard, phone export limits: **Not run**. See docs/MOBILE_ACCEPTANCE.md.
