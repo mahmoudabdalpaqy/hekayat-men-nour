@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useStudioData } from '../contexts/StudioDataContext';
+import { useAiOff } from '../hooks/useAiOff';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { authFetch } from '../lib/apiClient';
 import { useDraft } from '../hooks/useDraft';
@@ -37,6 +38,7 @@ export function StoryVerificationView({
   const { t } = useI18n();
   const { user } = useAuth();
   const isOnline = useOnlineStatus();
+  const aiOff = useAiOff();
   const { stories, books, saveStoryRecord, approveStory, deleteStoryRecord, logActivity } = useStudioData();
 
   const activeStory: StoryRecord | undefined = stories.find((s) => s.id === selectedStoryId);
@@ -272,6 +274,11 @@ export function StoryVerificationView({
             className="bg-white dark:bg-[#16211E] border border-[#E4E6E1] dark:border-[#243530] rounded-xl p-6 space-y-4"
           >
             <DraftStatus draft={draft} />
+            {aiOff && (
+              <div role="status" data-testid="sv-ai-off" className="rounded-lg border border-amber-300 bg-amber-50 text-amber-900 dark:bg-amber-950 dark:text-amber-100 dark:border-amber-800 px-4 py-3 text-sm">
+                {t('sv_ai_off')}
+              </div>
+            )}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <label className="md:col-span-2 space-y-1.5 text-xs">
                 <span className="font-medium block">{t('sv_f_title')}</span>
@@ -329,7 +336,7 @@ export function StoryVerificationView({
             <div className="flex items-center justify-end gap-3">
               <button
                 type="submit"
-                disabled={verifying || !isOnline}
+                disabled={aiOff || verifying || !isOnline}
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#0D5C46] hover:bg-[#094736] text-white text-sm font-medium disabled:opacity-60 cursor-pointer"
               >
                 {verifying ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}

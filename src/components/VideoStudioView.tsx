@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useStudioData } from '../contexts/StudioDataContext';
+import { useAiOff } from '../hooks/useAiOff';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { authFetch, fetchAuthorizedMediaUrl } from '../lib/apiClient';
 import { getDimensions, loadImageElement, renderSceneToCanvas } from '../lib/canvasRenderer';
@@ -62,9 +63,7 @@ export function VideoStudioView({
   const { stories, videoProjects, settings, saveVideoProject, markVideoExported, logActivity } = useStudioData();
 
   const approvedStories = stories.filter((s) => s.reviewStatus === 'approved' || s.reviewStatus === 'verified');
-  // Fail safe: assume the zero-cost lock is on until /api/health says otherwise.
-  const [aiOff, setAiOff] = useState(true);
-  useEffect(() => { fetch('/api/health').then((r) => r.json()).then((h) => setAiOff(h?.zeroCostLocked !== false)).catch(() => setAiOff(true)); }, []);
+  const aiOff = useAiOff();
   const [selectedStoryId, setSelectedStoryId] = useState<string>(
     initialStoryId || approvedStories[0]?.id || ''
   );
