@@ -32,50 +32,76 @@ export interface InstanceLockResult {
   release: () => void;
 }
 
+interface LockFile { host: string; pid: number; heartbeat: number; token: string }
+
+function pidAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; }
+}
+
 /**
- * Single-instance guard for a data folder. The registry and library are local files, so two instances on the same
- * folder lose each other's updates (never corrupt the files, see the registry write test). The lock file carries
- * host, pid and a heartbeat refreshed every 10 s; a lock whose heartbeat is older than 30 s is stale. This only
- * WARNS (a rolling deploy briefly overlaps old and new instance); it never stops the server.
+ * Single-instance lock for a data folder (V6.3: it REFUSES, it no longer only warns).
+ * The registry and library are local files, so a second writer loses updates. Rules:
+ * - Creation is atomic (`wx`): two instances starting at the same moment cannot both win.
+ * - A live holder (heartbeat younger than 30 s, and on this host its pid still exists) means acquired:false.
+ *   The caller must stop; there is no bypass switch.
+ * - A stale lock (old heartbeat, or same host and dead pid) is taken over by an atomic rename and the takeover is
+ *   re-read to confirm we won.
+ * - The heartbeat re-reads the file; if another owner token appears, `onLost` fires (the server then exits).
  */
 export function acquireInstanceLock(
   dataDir: string,
-  opts?: { now?: () => number; host?: string; pid?: number; heartbeatMs?: number; staleMs?: number }
+  opts?: { now?: () => number; host?: string; pid?: number; heartbeatMs?: number; staleMs?: number; onLost?: () => void; isAlive?: (pid: number) => boolean }
 ): InstanceLockResult {
   const now = opts?.now ?? Date.now;
   const host = opts?.host ?? os.hostname();
   const pid = opts?.pid ?? process.pid;
   const staleMs = opts?.staleMs ?? 30_000;
+  const isAlive = opts?.isAlive ?? pidAlive;
+  const sameRealHost = host === os.hostname();
   const file = path.join(dataDir, '.instance.lock');
-  let holder: InstanceLockResult['holder'];
-  try {
-    const cur = JSON.parse(fs.readFileSync(file, 'utf8')) as { host: string; pid: number; heartbeat: number };
-    if ((cur.host !== host || cur.pid !== pid) && now() - cur.heartbeat < staleMs) holder = cur;
-  } catch {
-    // no lock file or unreadable: take it
-  }
-  const write = () => {
-    try {
-      fs.mkdirSync(dataDir, { recursive: true });
-      fs.writeFileSync(file, JSON.stringify({ host, pid, heartbeat: now() }), 'utf8');
-    } catch {
-      // read-only or missing folder is reported by /readyz, not here
-    }
+  const token = `${pid}-${now()}-${Math.random().toString(36).slice(2)}`;
+  const mine = (): LockFile => ({ host, pid, heartbeat: now(), token });
+  const read = (): LockFile | null => {
+    try { return JSON.parse(fs.readFileSync(file, 'utf8')) as LockFile; } catch { return null; }
   };
-  if (holder) return { acquired: false, holder, release: () => {} };
-  write();
-  const timer = setInterval(write, opts?.heartbeatMs ?? 10_000);
+  fs.mkdirSync(dataDir, { recursive: true });
+  const none = { acquired: false as const, release: () => {} };
+  let owned = false;
+  try {
+    fs.writeFileSync(file, JSON.stringify(mine()), { encoding: 'utf8', flag: 'wx' });
+    owned = true;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+  }
+  if (!owned) {
+    const cur = read();
+    const live = !!cur && cur.token !== undefined
+      ? now() - cur.heartbeat < staleMs && !(cur.host === host && sameRealHost && !isAlive(cur.pid))
+      : !!cur && now() - cur.heartbeat < staleMs; // pre-V6.3 lock file without a token
+    if (cur && live && !(cur.host === host && cur.pid === pid)) return { ...none, holder: { host: cur.host, pid: cur.pid, heartbeat: cur.heartbeat } };
+    const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(mine()), 'utf8');
+    fs.renameSync(tmp, file);
+    const after = read();
+    if (!after || after.token !== token) return { ...none, holder: after ? { host: after.host, pid: after.pid, heartbeat: after.heartbeat } : undefined };
+  }
+  let lost = false;
+  const beat = () => {
+    const cur = read();
+    if (cur && cur.token !== token) {
+      if (!lost) { lost = true; clearInterval(timer); opts?.onLost?.(); }
+      return;
+    }
+    try { fs.writeFileSync(file, JSON.stringify(mine()), 'utf8'); } catch { /* read-only folder is reported by /readyz */ }
+  };
+  const timer = setInterval(beat, opts?.heartbeatMs ?? 10_000);
   timer.unref();
   return {
     acquired: true,
     release: () => {
       clearInterval(timer);
-      try {
-        const cur = JSON.parse(fs.readFileSync(file, 'utf8')) as { host: string; pid: number };
-        if (cur.host === host && cur.pid === pid) fs.rmSync(file, { force: true });
-      } catch {
-        // already gone
-      }
+      const cur = read();
+      if (cur && cur.token === token) fs.rmSync(file, { force: true });
     },
   };
 }

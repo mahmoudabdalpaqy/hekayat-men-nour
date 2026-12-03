@@ -14,9 +14,15 @@ const app = createApiApp(DEMO ? { verifyToken: demoVerifier(), adminLookup: demo
 if (DEMO) console.warn('DEMO MODE: fake login, local only (127.0.0.1). Not for production.');
 
 async function startServer() {
-  const lock = acquireInstanceLock(DATA_DIR);
+  const lock = acquireInstanceLock(DATA_DIR, {
+    onLost: () => {
+      console.error('FATAL: the data-folder lock was taken by another instance. Stopping so two servers never write the same files.');
+      process.exit(1);
+    },
+  });
   if (!lock.acquired) {
-    console.warn(`WARNING: another instance (${lock.holder?.host}, pid ${lock.holder?.pid}) is using ${DATA_DIR}. The registry and library are local files: run ONE instance per data folder or updates will be lost. (A rolling deploy overlaps briefly; a permanent second instance is not supported.)`);
+    console.error(`FATAL: another instance (${lock.holder?.host}, pid ${lock.holder?.pid}) is using ${DATA_DIR}. This build keeps the registry and library in local files, so only ONE instance per data folder is supported. Refusing to start. Stop the other instance, or give this one its own DATA_DIR.`);
+    process.exit(1);
   }
   for (const sig of ['SIGTERM', 'SIGINT'] as const) process.on(sig, () => { lock.release(); process.exit(0); });
   ensureStarterLibrary()

@@ -79,7 +79,7 @@ External services in code: Gemini (text, TTS, embeddings), Groq (text, second pr
 | Function | Where | Status |
 |---|---|---|
 | Rate limit (memory) and Firestore-shared limiter with fallback | rateLimit.ts, app.ts 179-185 | Tested (rateLimit); fallback policy is the weak point (mandate 6.3) |
-| Single-instance lock | runtimeConfig.acquireInstanceLock | Tested; **only warns when lock is held, does not stop** (mandate 6.1) |
+| Single-instance lock | runtimeConfig.acquireInstanceLock | BASELINE: Tested; only warned when held. V6.3: now refuses (see docs/CHANGELOG_V6.3.md) |
 | Health/ready | `/healthz`, `/readyz`, `/api/health` | Tested (hosting) |
 | Security headers, CSP | app.ts | Tested (phase1Security) |
 | PWA, offline, SW security | `src/sw.ts`, `swSecurity.ts` | Tested (phase4Pwa) static; install/offline in browser Not run |
