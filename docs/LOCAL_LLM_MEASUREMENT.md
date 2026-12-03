@@ -12,3 +12,10 @@ Licence: Qwen2.5-1.5B is Apache-2.0. Qwen2.5-3B uses the Qwen Research licence (
 
 ## Arabic OCR (tesseract + tessdata_fast ara, 1.4 MB, fetched free from the tesseract-ocr GitHub)
 Test image: 3 lines of clean synthetic Arabic text, rendered by me. Result: word-for-word match, 27/27 words, 0.3 s. This is clean digital text, NOT a phone photo or a scanned page. Real scans were not tested.
+
+## Honesty check on real library text (Qwen2.5-3B Q4), 2026-12-03 15:58
+Script: scripts/bench/llm_honesty_check.py. Passages cut from the starter library (Ibn Hisham, Waqidi), 3 passages of ~330 chars, temp 0, 1 core. Wall 67 s for 382 prompt tokens (trap run 37 s).
+- Summary test (Ibn Hisham, Hira passage): FAILED. Sentence 1 said "كان النبي يختبئ من الناس" (the Prophet hid from people). The passage says nothing like it (it says he looked around and saw only trees and stones). That is an invented claim about the Prophet. Sentence 2 ("جبريل أرسل رسالات الله") is a loose paraphrase. Sentence 3 was accurate. An automatic check (words in the output not in the passages) also flagged the new words, as designed.
+- Trap test (question whose answer is not in the passages): PASSED once, with the exact refusal sentence.
+Decision: NO-SHIP for generated summaries of this text. One invented claim about the Prophet is enough under his bar, whatever the speed. The 1.5B model already failed on usefulness. Ship cited-passage search (exact passages with source and page), and the summary feature is not there.
+Caveat: 2 runs, one passage set. A different prompt or a bigger model might behave differently; nothing else was tested. Licence of 3B is also research/non-commercial (huggingface.co/Qwen/Qwen2.5-3B-Instruct/blob/main/LICENSE, confirmed via search results), a second blocker.
