@@ -32,6 +32,8 @@ export interface BookChunk {
   text: string;
   normalizedText: string;
   embedding: number[];
+  /** Short title-like lines that sit inside this chunk (txt/docx only), normalised. Used to rank chapter titles. */
+  headings?: string[];
 }
 
 export interface BookIndexFile {
@@ -46,6 +48,8 @@ export interface BookIndexFile {
   totalPages: number;
   ocrUsed: boolean;
   chunks: BookChunk[];
+  /** 2 = chunks carry headings. Older starter indexes are rebuilt. */
+  indexVersion?: number;
   embeddingModel?: string;
   licence?: string;
   sourceUrl?: string;
@@ -97,6 +101,31 @@ function detectPrintedPageFromText(pageText: string): string | null {
     }
   }
   return null;
+}
+
+export const INDEX_VERSION = 2;
+
+/** A line that could be a chapter title: 2 to 7 words, at most 45 chars, no digits or poetry/markup marks. Wrapped line fragments also match, so the ranking only trusts a heading the query covers (see headingBoost). */
+export function headingCandidates(pageText: string): string[] {
+  const out: string[] = [];
+  for (const raw of pageText.split('\n')) {
+    const line = raw.trim();
+    if (line.length < 4 || line.length > 45 || /[\d%@$#:]/.test(line)) continue;
+    const words = line.split(/\s+/).length;
+    if (words < 2 || words > 7) continue;
+    out.push(normalizeArabic(line));
+  }
+  return out;
+}
+
+/** +0.5 when the query phrase makes up at least half of a short title-like line in the chunk. Returns the matched heading. */
+export function headingBoost(normalizedQuery: string, headings: string[] | undefined): { boost: number; heading: string | null } {
+  const q = normalizedQuery.trim();
+  if (!headings || q.length < 4) return { boost: 0, heading: null };
+  for (const h of headings) {
+    if (h.includes(q) && q.length / h.length >= 0.5) return { boost: 0.5, heading: h };
+  }
+  return { boost: 0, heading: null };
 }
 
 function splitIntoChunks(text: string, maxChars = 1400): string[] {
@@ -239,8 +268,12 @@ export async function indexUploadedBook(params: {
   for (const page of extractedPages) {
     const subChunks = splitIntoChunks(page.text, 1400);
     const vol = Math.min(params.volumesCount, Math.max(1, Math.ceil(page.pdfPageNumber / pagesPerVolume)));
+    const pageHeads = headingCandidates(page.text);
     subChunks.forEach((chunkText, subIdx) => {
+      const flat = normalizeArabic(chunkText);
+      const headings = pageHeads.filter((h) => flat.includes(h));
       rawChunks.push({
+        ...(headings.length > 0 ? { headings } : {}),
         chunkId: `${params.bookId}_p${page.pdfPageNumber}_${subIdx}`,
         bookId: params.bookId,
         ownerId: params.ownerId,
@@ -286,6 +319,7 @@ export async function indexUploadedBook(params: {
     totalPages,
     ocrUsed,
     chunks: finalChunks,
+    indexVersion: INDEX_VERSION,
     embeddingModel: embeddings.some((e) => e.length > 0) ? GEMINI_EMBEDDING_MODEL_ID : undefined,
   };
 
@@ -417,7 +451,7 @@ export async function hybridSearchLibrary(params: {
   category?: string;
   topK?: number;
   dataDir?: string;
-}): Promise<Array<BookChunk & { score: number }>> {
+}): Promise<Array<BookChunk & { score: number; matchedHeading?: string | null }>> {
   const books = [
     ...loadTenantIndexedBooks(params.ownerId, params.dataDir),
     ...(params.ownerId === STARTER_OWNER_ID ? [] : loadTenantIndexedBooks(STARTER_OWNER_ID, params.dataDir)),
@@ -447,8 +481,9 @@ export async function hybridSearchLibrary(params: {
     if (model === LOCAL_EMBEDDING_MODEL_ID) sem = Math.max(0, (sem - 0.7) / 0.3);
     const lex = lexicalArabicScore(normalizedQuery, chunk.normalizedText);
     const titleBonus = normalizeArabic(chunk.bookTitle).includes(normalizedQuery) ? 0.2 : 0;
-    const score = queryVec.length > 0 ? sem * 0.65 + lex * 0.35 + titleBonus : lex + titleBonus;
-    return { ...chunk, score };
+    const hb = headingBoost(normalizedQuery, chunk.headings);
+    const score = (queryVec.length > 0 ? sem * 0.65 + lex * 0.35 + titleBonus : lex + titleBonus) + hb.boost;
+    return { ...chunk, score, matchedHeading: hb.heading };
   });
 
   return scored

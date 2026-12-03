@@ -18,3 +18,15 @@ Judging: me, reading the top-3 text. 10 Arabic queries I wrote, one judge, no bl
 
 Top-1 relevant 7/10 (one only partly), clear misses 2 to 3. Query time 110-350 ms warm, 1.7 s first call (model load).
 Reading: good enough to show the user cited passages and let them judge, NOT good enough to hide the raw passages or to call it reliable. Keep the original text and page next to every hit, as the UI does. Event-name queries about big events (Badr) can miss the chapter. No improvement was tried (chunking by heading, title boost).
+
+## After the heading boost (same 10 queries, same Ibn Hisham index and embeddings), 2026-12-03 16:45
+Change: chunks now carry `headings` (short title-like lines, 2-7 words, no digits or poetry marks); +0.5 score when the query makes up at least half of such a line; the API returns `matchedHeading`. Old starter indexes (no indexVersion) are rebuilt on start; embeddings are re-made in the background (existing first-start embedding, EMBEDDING_PROVIDER=local, not run end to end here).
+Queries NOT changed after seeing results.
+- غزوة بدر: top-1 is now the chapter chunk, p704 (printed 151), matched heading "غزوة بدر الكبرى", score 1.30. Before: not in the top 3.
+- Heading hits also now top-1 for: إسلام عمر بن الخطاب (heading "إسلام عمر بن الخطاب رضي الله عنه"), الإسراء والمعراج ("ذكر الإسراء والمعراج"), بيعة العقبة ("بيعة العقبة الأولى"). They were already top-1 before.
+- الهجرة إلى المدينة: NO matching heading was detected, so no boost. Reason: in this text the heading "الإذن لمسلمي مكة بالهجرة إلى المدينة" shares a wrapped line with the first words of the body, so it is not a short line. Result unchanged: top-3 = p549 (poetry), p542, p562.
+  CORRECTION to my earlier judgement: p542 (rank 2) is the chunk that CONTAINS that chapter ("الإذن لمسلمي مكة بالهجرة إلى المدينة", line 7038). I first read only its first 230 characters (about the permission to fight) and called it a miss. So the Hijra query does return the right chunk, at rank 2, with the chapter start in the middle of the chunk. Judging by the first characters undercounts; judging whole chunks could change other rows too.
+  Other Hijra phrasings, not tuned: "هجرة النبي إلى المدينة" top-1 is "ذكر المهاجرين إلى المدينة" (p543, next chapter, related); "الإذن بالهجرة" top-1 p542; "طريق الهجرة" top-1 is Suraqa's story (p569), the chapter heading "طريق الهجرة" is at p569 area but not matched because it also shares a wrapped line.
+- Unchanged: حصار الشعب (wording absent), وفاة أبي طالب, خديجة, الفيل.
+Second reader: I am the same judge, so I cannot give an independent pass. /downloads/blind_sheet.md has the 30 top-3 passages (whole text, shuffled, no queries) and blind_key.tsv the key, for a reader who has not seen the queries.
+Limit: the boost only sees headings that sit alone on short lines. Not tested on PDF or docx uploads (PDF text has no line structure here).

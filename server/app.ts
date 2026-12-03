@@ -896,6 +896,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
           printedPageNumber: m.printedPageNumber,
           fileUrl: m.fileUrl,
           originalText: m.text,
+          matchedHeading: m.matchedHeading ?? null,
           score: Number(m.score.toFixed(3)),
         })),
         summary: synthesis.summary,

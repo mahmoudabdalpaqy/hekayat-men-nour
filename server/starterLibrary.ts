@@ -10,6 +10,7 @@ import {
   type BookIndexFile,
 } from './libraryStore.ts';
 import { ensureTenantDirectories } from './tenantRegistry.ts';
+import { INDEX_VERSION } from './libraryStore.ts';
 
 export interface StarterManifestEntry {
   id: string;
@@ -48,9 +49,15 @@ export async function ensureStarterLibrary(
   for (const entry of readStarterManifest(srcDir)) {
     const txtPath = path.join(srcDir, `${entry.id}.txt`);
     if (!fs.existsSync(txtPath)) continue;
-    if (fs.existsSync(path.join(dirs.indexes, `${entry.id}.json`))) {
-      skipped.push(entry.id);
-      continue;
+    const existing = path.join(dirs.indexes, `${entry.id}.json`);
+    if (fs.existsSync(existing)) {
+      let version = 0;
+      try { version = (JSON.parse(fs.readFileSync(existing, 'utf8')) as BookIndexFile).indexVersion ?? 0; } catch { /* unreadable: rebuild */ }
+      if (version >= INDEX_VERSION) {
+        skipped.push(entry.id);
+        continue;
+      }
+      // older index (no headings): rebuilt below, atomically replacing it; embeddings are re-made in the background
     }
     await indexUploadedBook({
       bookId: entry.id,
