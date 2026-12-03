@@ -37,3 +37,39 @@
 .dark :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
   outline-color: #34D399;
 }
+
+/* Touch targets: every interactive control is at least 44x44 CSS px on phones and tablets (WCAG 2.5.5 / Android 48dp guidance).
+   Text size and layout stay as they are; only the box grows. Measured in docs/MOBILE_ACCEPTANCE.md M15. */
+@media (pointer: coarse), (max-width: 1023px) {
+  :where(button, [role="button"], [role="tab"], select, summary, input:not([type="hidden"], [type="checkbox"], [type="radio"], [type="range"]), a[href]) {
+    min-height: 44px;
+  }
+  :where(button, [role="button"], [role="tab"], summary, a[href]):not(.touch-inline) {
+    min-width: 44px;
+  }
+  :where(button, [role="button"], [role="tab"], summary, a[href]) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+  }
+  :where(input[type="checkbox"], input[type="radio"]) {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+  /* The tap target of a checkbox or radio is its whole label row. */
+  :where(label):has(> input[type="checkbox"], > input[type="radio"]) {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  :where(input[type="range"]) {
+    min-height: 44px;
+    width: 100%;
+  }
+}
+/* A block-level link or button that fills its row keeps its width. */
+@media (pointer: coarse), (max-width: 1023px) {
+  :where(a[href].block, button.block, button.w-full, a[href].w-full) { display: flex; }
+}

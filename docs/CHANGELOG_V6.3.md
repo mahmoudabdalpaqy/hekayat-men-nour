@@ -17,3 +17,8 @@
 - BEHAVIOUR CHANGE FOR THE OWNER: with a GEMINI_API_KEY in .env, Gemini is now refused until `ZERO_COST_ALLOW_EXTERNAL=gemini` is set. That is the lock doing its job; it needs his explicit opt-in (decision to surface to him).
 - NOT done yet: per-user consent to external use (#8), terms/quota verification dates (all `termsVerifiedAt` are null on purpose), local fallback for each AI feature, UI banner.
 - Tests: costPolicy.test.ts (8). Full suite 187/187 (docs/baseline/test_after_costpolicy.log).
+
+## Drafts (autosave and restore)
+Server: versioned atomic store, ring of 5, revision conflicts (e1105e6). Client: IndexedDB atomic versions, sync, conflict keeps both, restore from server (94e819a). UI: useDraft + DraftStatus on story generator, verification, video studio. Fix: server sync URL bug. Evidence and limits: docs/DRAFTS_TEST_REPORT.md.
+## Mobile
+Touch targets 44px on phones/tablets (CSS), header no longer overlaps at 360, body scroll locked while the drawer is open. Measured by scripts/mobile-measure.mjs (M15/M16 in docs/MOBILE_ACCEPTANCE.md).

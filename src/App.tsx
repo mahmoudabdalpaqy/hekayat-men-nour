@@ -83,6 +83,15 @@ function StudioWorkspace() {
 
   const [activeSection, setActiveSection] = useState<ActiveNavSection>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  // While the side drawer is open the page behind it must not scroll.
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const prevBody = document.body.style.overflow;
+    const prevHtml = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = prevBody; document.documentElement.style.overflow = prevHtml; };
+  }, [mobileMenuOpen]);
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem('hekayat-theme-dark') === '1';
@@ -379,12 +388,12 @@ function StudioWorkspace() {
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 rounded-lg border border-[#E4E6E1] dark:border-[#243530]"
+              className="lg:hidden shrink-0 p-2 rounded-lg border border-[#E4E6E1] dark:border-[#243530]"
               aria-label={t('menu')}
             >
               <Menu className="w-4 h-4" />
             </button>
-            <span className="text-sm font-bold truncate whitespace-nowrap">{activeNavLabel}</span>
+            <span className="hidden min-[480px]:inline text-sm font-bold truncate whitespace-nowrap">{activeNavLabel}</span>
           </div>
 
           <div className="hidden md:flex items-center gap-6 text-xs text-[#5E6D66] dark:text-[#98ABA3]">

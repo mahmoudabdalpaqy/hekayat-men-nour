@@ -24,9 +24,10 @@ export function PWAInstallButton({ install, compact = false }: PWAInstallButtonP
           compact ? 'px-2.5 py-1.5 text-xs' : 'px-3.5 py-2 text-xs'
         }`}
         title={t('pwa_install_title')}
+        aria-label={t('pwa_install')}
       >
         <Download className="w-3.5 h-3.5 shrink-0" />
-        <span>{t('pwa_install')}</span>
+        <span className={compact ? 'hidden min-[420px]:inline' : ''}>{t('pwa_install')}</span>
       </button>
 
       {install.showInstructionsModal && (
