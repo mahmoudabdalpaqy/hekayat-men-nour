@@ -120,10 +120,12 @@ describe('shared rate limit across instances', () => {
 });
 
 describe('deploy configuration', () => {
-  it('server.ts reads PORT, listens on 0.0.0.0 and does not import vite at top level', () => {
+  it('server.ts reads PORT, binds HOST (default 0.0.0.0, loopback in demo) and does not import vite at top level', () => {
     const src = fs.readFileSync('server.ts', 'utf8');
     assert.match(src, /resolvePort\(\)/);
-    assert.match(src, /listen\(PORT, '0\.0\.0\.0'/);
+    assert.match(src, /process\.env\.HOST \|\| '0\.0\.0\.0'/);
+    assert.match(src, /app\.listen\(PORT, HOST,/);
+    assert.match(src, /app\.listen\(PORT, '127\.0\.0\.1'/); // demo mode stays loopback-only
     assert.doesNotMatch(src, /^import .* from 'vite'/m);
   });
   it('the real server process starts on the PORT given, answers /healthz and /readyz, with a fresh DATA_DIR', async () => {
