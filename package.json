@@ -18,7 +18,8 @@
     "check": "npm run typecheck && npm run lint",
     "build:demo": "vite build --mode demo",
     "demo": "npm run build:demo && cross-env DEMO_MODE=1 EMBEDDING_PROVIDER=none tsx server.ts",
-    "demo:semantic": "npm run build:demo && cross-env DEMO_MODE=1 EMBEDDING_PROVIDER=local tsx server.ts"
+    "demo:semantic": "npm run build:demo && cross-env DEMO_MODE=1 EMBEDDING_PROVIDER=local tsx server.ts",
+    "desktop": "electron ."
   },
   "dependencies": {
     "@google/genai": "^3.6.1",
@@ -51,6 +52,8 @@
     "@vitejs/plugin-react": "^6.1.1",
     "autoprefixer": "^10.4.21",
     "cross-env": "^10.1.0",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
     "esbuild": "^0.25.0",
     "eslint": "^10.15.0",
     "fake-indexeddb": "^6.2.8",
@@ -72,5 +75,6 @@
     "workbox-build": {
       "glob": "^14.0.6"
     }
-  }
+  },
+  "main": "desktop/electron-main.cjs"
 }

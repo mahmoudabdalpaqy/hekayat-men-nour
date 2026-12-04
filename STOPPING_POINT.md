@@ -87,3 +87,8 @@ Proven: `cap sync android` fails with the clear message without the URL and succ
 
 ## Standalone decision (Mahmoud, 2026-12-04): no server
 Capacitor now bundles the demo-mode web build (webDir dist-demo), no server URL; CAPACITOR_SERVER_URL is dev-only. Workflow no longer needs a URL. Proven: `cap sync android` copies dist-demo and writes a config with no server.url. NOT proven: Gradle/APK build, anything on a phone. The bundled UI cannot answer its /api calls yet (step 3 of docs/ON_DEVICE_ARCHITECTURE.md), so the APK is a shell. Plans: docs/ON_DEVICE_ARCHITECTURE.md, research: docs/ON_DEVICE_RESEARCH.md. Push is held: workflow file needs a token with Workflows permission.
+
+## Windows Electron shell, step 1 (dev run only)
+desktop/electron-main.cjs: starts the existing server (demo mode, loopback, free port, data in the per-user app folder) with Electron's own Node (Electron 45.6.1 bundles Node 24.23.0, satisfies engines) and shows it in a window; external links open in the system browser; single instance; child server stopped on quit. `npm run desktop` = electron .
+Proven (Linux, xvfb): window loaded http://127.0.0.1:<port>/, title correct, screenshot shows the real landing page; gate 283/283, tsc and lint clean.
+NOT proven: Windows run, packaging into an .exe (electron-builder is installed but no config yet), ffmpeg on Windows, the app's login screen: demo mode still shows the Google sign-in button (fake login) instead of opening straight into a local profile.
