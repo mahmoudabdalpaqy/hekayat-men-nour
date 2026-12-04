@@ -42,7 +42,7 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(process.cwd(), DEMO ? 'dist-demo' : 'dist');
+    const distDir = path.resolve(process.cwd(), process.env.STATIC_DIR?.trim() || (DEMO ? 'dist-demo' : 'dist'));
     app.use(
       express.static(distDir, {
         setHeaders: (res, filePath) => {

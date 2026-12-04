@@ -25,8 +25,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build bundled web app (demo mode, local stand-ins, no login)
-        run: npm run build:demo
+      - name: Build bundled web app (standalone: one local profile, no login)
+        run: npm run build:standalone
 
       - name: Sync Capacitor
         run: npx cap sync android

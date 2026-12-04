@@ -45,6 +45,7 @@ async function startServer() {
       ...process.env,
       ELECTRON_RUN_AS_NODE: '1', // Electron's own Node, so no separate Node install
       DEMO_MODE: '1',
+      STATIC_DIR: process.env.STATIC_DIR || 'dist-standalone', // build with: npm run build:standalone
       NODE_ENV: 'development',
       EMBEDDING_PROVIDER: process.env.EMBEDDING_PROVIDER || 'none',
       HOST: '127.0.0.1',

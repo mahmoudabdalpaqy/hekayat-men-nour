@@ -92,3 +92,7 @@ Capacitor now bundles the demo-mode web build (webDir dist-demo), no server URL;
 desktop/electron-main.cjs: starts the existing server (demo mode, loopback, free port, data in the per-user app folder) with Electron's own Node (Electron 45.6.1 bundles Node 24.23.0, satisfies engines) and shows it in a window; external links open in the system browser; single instance; child server stopped on quit. `npm run desktop` = electron .
 Proven (Linux, xvfb): window loaded http://127.0.0.1:<port>/, title correct, screenshot shows the real landing page; gate 283/283, tsc and lint clean.
 NOT proven: Windows run, packaging into an .exe (electron-builder is installed but no config yet), ffmpeg on Windows, the app's login screen: demo mode still shows the Google sign-in button (fake login) instead of opening straight into a local profile.
+
+## Standalone build (VITE_STANDALONE=1, `npm run build:standalone` -> dist-standalone)
+Demo-mode build with the stand-in user pre-signed-in (no login screen; signOut is a no-op). Default demo builds are unchanged. server.ts accepts STATIC_DIR; Electron and Capacitor use dist-standalone.
+Proven: Electron under xvfb opens straight into the app home (screenshot inspected); cap sync copies dist-standalone; gate green. Seen but not investigated: a broken-image icon at the top-left of the home hero in that screenshot.

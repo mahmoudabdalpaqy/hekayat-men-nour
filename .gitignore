@@ -17,6 +17,7 @@ ui-debug.log
 __pycache__/
 *.pyc
 dist-demo
+dist-standalone
 runtime/
 hekayat*.log
 

@@ -12,11 +12,13 @@ export interface User {
 }
 
 const KEY = 'hekayat-demo-signed-in';
+// Standalone app builds (VITE_STANDALONE=1): one local profile on this device, no sign-in screen.
+const STANDALONE = import.meta.env.VITE_STANDALONE === '1';
 const DEMO_USER: User = {
   uid: 'demo-user',
   email: 'demo@localhost.invalid',
   emailVerified: true,
-  displayName: 'مستخدم تجريبي',
+  displayName: STANDALONE ? 'حسابي على هذا الجهاز' : 'مستخدم تجريبي',
   photoURL: null,
   isAnonymous: false,
   tenantId: null,
@@ -27,7 +29,7 @@ const DEMO_USER: User = {
 type Listener = (u: User | null) => void;
 const listeners = new Set<Listener>();
 const authObj: { currentUser: User | null } = {
-  currentUser: typeof localStorage !== 'undefined' && localStorage.getItem(KEY) === '1' ? DEMO_USER : null,
+  currentUser: STANDALONE || (typeof localStorage !== 'undefined' && localStorage.getItem(KEY) === '1') ? DEMO_USER : null,
 };
 
 function emit() {
@@ -56,6 +58,7 @@ export async function signInWithPopup(_auth: unknown, _provider: unknown) {
 }
 
 export async function signOut(_auth: unknown) {
+  if (STANDALONE) return; // one local profile: nothing to sign out of
   authObj.currentUser = null;
   localStorage.removeItem(KEY);
   emit();
