@@ -7,6 +7,9 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig(({ mode }) => {
   const demo = mode === 'demo';
+  // Filled by configResolved so the asset copy lands in whatever outDir the build uses
+  // (dist, dist-demo, dist-standalone).
+  let buildOutDir: string | null = null;
   return {
     ...(demo ? { build: { outDir: 'dist-demo' } } : {}),
     plugins: [
@@ -90,14 +93,16 @@ export default defineConfig(({ mode }) => {
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
+        configResolved(config): void {
+          buildOutDir = path.resolve(__dirname, config.build.outDir);
+        },
         closeBundle(error?: Error): void {
-          if (error) {
+          if (error || !buildOutDir) {
             return;
           }
-          const distDir = path.resolve(__dirname, demo ? 'dist-demo' : 'dist');
           const srcAssets = path.resolve(__dirname, 'src/assets');
-          const distAssets = path.resolve(distDir, 'src/assets');
-          if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
+          const distAssets = path.join(buildOutDir, 'src/assets');
+          if (fs.existsSync(buildOutDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
           }
         },

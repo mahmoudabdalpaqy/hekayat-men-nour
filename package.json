@@ -20,7 +20,8 @@
     "demo": "npm run build:demo && cross-env DEMO_MODE=1 EMBEDDING_PROVIDER=none tsx server.ts",
     "demo:semantic": "npm run build:demo && cross-env DEMO_MODE=1 EMBEDDING_PROVIDER=local tsx server.ts",
     "desktop": "electron .",
-    "build:standalone": "cross-env VITE_STANDALONE=1 vite build --mode demo --outDir dist-standalone"
+    "build:standalone": "cross-env VITE_STANDALONE=1 vite build --mode demo --outDir dist-standalone",
+    "pack:win": "electron-builder --win portable"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",
@@ -77,5 +78,38 @@
       "glob": "^14.0.6"
     }
   },
-  "main": "desktop/electron-main.cjs"
+  "main": "desktop/electron-main.cjs",
+  "build": {
+    "appId": "com.hekayat.mennour.desktop",
+    "productName": "Hekayat Men Nour",
+    "asar": false,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "desktop/electron-main.cjs",
+      "server.ts",
+      "server/**/*",
+      "!server/**/__tests__/**",
+      "src/types/**/*",
+      "dist-standalone/**/*",
+      "public/**/*",
+      "package.json",
+      "tsconfig.json",
+      "firebase-applet-config.json",
+      "data/starter/**/*",
+      "node_modules/**/*"
+    ],
+    "win": {
+      "target": [
+        "portable"
+      ],
+      "artifactName": "Hekayat-Men-Nour-${version}-portable.exe"
+    },
+    "linux": {
+      "target": [
+        "dir"
+      ]
+    }
+  }
 }
