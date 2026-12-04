@@ -1,0 +1,44 @@
+# Standalone (no server) architecture plan, 2026-12-04
+
+Decision (Mahmoud, Telegram 60669155): APK and Windows app run fully on the device, free. No Render/HF/tunnel. Server topic later (deploy/ files kept).
+Status: PLAN ONLY. Nothing below is built or measured yet unless marked.
+
+## Shape
+One TypeScript core, two shells, same UI.
+- Windows: Electron shell starting the existing Node server on 127.0.0.1 (random port, loopback only). Full Node, bundled ffmpeg, onnxruntime. Closest to what is already tested. (desktop/start.ps1 exists for the current script route.)
+- Android: Capacitor WebView, NO Node. The server logic that matters moves behind the storage seams already built (BookIndexStorage, BookFileStorage): IndexedDB + Capacitor Filesystem, pdf.js in a Worker, keyword search always, embeddings via transformers.js (WASM) when the model is downloaded.
+  Rejected for now: embedding Node on Android (nodejs-mobile). Older Node, no native onnxruntime/sharp/ffmpeg, large APK. Revisit only if a measurement says the client core cannot do a function.
+- The capacitor.config.ts "thin client to a URL" scaffold is wrong for this decision. It will be changed to bundle the built web app (webDir), no server.url.
+- Auth: single local profile on device. No login needed. Roles (admin) become a local owner role.
+
+## Function by function
+Works the same on device (local data): drafts and versions, reader state, notes, bookmarks, folders, personal library upload/delete/search (keyword), export/import of everything (file), account/data deletion (local wipe), starter books, admin-style dashboard (local only).
+
+Weaker on device:
+- Semantic search: needs a downloaded embedding model (tens of MB, one-time download, then offline). Phone: slower indexing of big books, smaller model. Until downloaded: keyword + rank only (as today).
+- Large PDFs: parsed on the phone, slower, memory-bound on low-RAM phones. Page limits will be measured, not guessed.
+- Text-to-speech: Android system TTS / Windows system voices. Free and offline if an Arabic voice is installed, but robotic. Better voices need the Gemini key.
+- Speech-to-text (whisper): tiny model only, Arabic accuracy weak. Windows can run a bigger one slowly (i5-7500, no GPU).
+- Video export: Windows keeps ffmpeg (full). Android: canvas + WebCodecs/MediaRecorder slideshow with audio, lower resolution, slower, must be measured on a real phone. No 12-stage pipeline claim until built.
+- Story generation without a key: only template/extractive stories built from the user's own sources and verified passages. A small local LLM (<=1-3B) is possible on Windows (a few tokens/s on this CPU) and very slow on phones; Arabic quality and religious accuracy are NOT acceptable unverified. I will label it "draft helper", never as sourced content, and keep the approval gate.
+- Summaries: stay extractive/cited only (generated summaries remain off, same reason as before).
+
+Needs the free Gemini key (user's own key, typed on their device, stored on device only, never in APK/repo):
+- Good-quality story writing, abstractive summaries, better TTS, better Arabic STT.
+- Open conflict with the standing rule "Gemini stays locked until a server-side quota guard is proven". With no server the only guard is on-device (daily cap, 429 breaker, model allowlist, all already in costPolicy.ts but they would run in the app). Needs Mahmoud's explicit decision to allow a bring-your-own-key mode. Until then Gemini stays locked.
+
+Cannot be free or cannot work without internet:
+- Shared shelf, shared stories, reports, moderation between different users: no shared place exists without a server. On device these become local-only; sharing = export a file / share sheet. Option later: Firebase Spark (free, no card, rules already written, 86/86 at c7cb14f, deployment state unverified) as a serverless shared store. Not planned unless asked.
+- Quran text/audio and reciters: currently fetched from api.quran.com and mp3quran.net at runtime. Text could be bundled if the licence is verified (not checked yet). Audio stays streaming (needs internet).
+- Image search/import from Wikimedia Commons and any BookDiscovery source: need internet from the device (Android HTTP plugin avoids CORS). Free.
+- Phone-to-PC sync: none without a server. Manual file export/import only.
+- Distribution: APK from GitHub Actions artifact/Releases (free), sideload. No Play Store (fee).
+
+## Order of work (each step proven in real headless Chrome; phone/PC parts marked unproven)
+1. Switch Capacitor to a bundled web build; remove the URL requirement. Prove with `cap sync` and a Chrome run of the bundle.
+2. Client-side adapters: IndexedDB BookIndexStorage + BookFileStorage; run the existing seam tests against them.
+3. Local-only API layer in the client (drafts, reader state, library) replacing fetch to /api, with the existing UI untouched. Prove in Chrome at 360px.
+4. pdf.js worker ingestion + keyword search on the client; measure on a large PDF.
+5. Electron shell for Windows (loopback server). Cannot run Windows here: build via GitHub Actions, unproven until his PC.
+6. Optional model downloads (embeddings first), measured.
+7. Gradle/APK build in Actions; first device test is his phone.
