@@ -16,3 +16,15 @@
 ## What this changes in the plan
 - Full parity with Windows on a mid-range phone is NOT shown by any source. Closest: sherpa-onnx (STT + TTS, one Apache-2.0 library), llama.cpp plugin (LLM, small), MediaCodec (video), transformers.js (embeddings).
 - Cheap proof first: step A sherpa-onnx Whisper-small Arabic speed and TTS on his phone; step B 1B LLM tok/s. Each result is only valid from his phone; here I can build and test the wiring in Chrome/emulation, not the speed.
+
+## Round 2 (2026-12-04): routes to near-full function, with limits (sources read today)
+1. GitHub Actions / Codespaces as on-demand compute for the app: NOT allowed. GitHub's Additional Products terms say Actions must not be used "as part of a serverless application" or for activity unrelated to building/testing/deploying the repo's software; Codespaces likewise must not be used "as part of a serverless application, or to host any kind of production-facing application". Misuse can end jobs or suspend the account. Also needs the user's GitHub login on the phone. Rejected. (Building the APK in Actions is allowed.)
+2. User-supplied free cloud keys, stored on the device only (never in APK/repo). Needs internet, sends the text/audio to that provider, and conflicts with the standing Gemini/zero-cost lock until the owner decides.
+   - Groq free tier, no card (console.groq.com/docs/rate-limits): whisper-large-v3 and -turbo: 20 req/min, 2,000 req/day, 7,200 audio-seconds/hour, 28,800 audio-seconds/day (8 h). Chat models (e.g. gpt-oss-120b) ~30 req/min, 1,000 req/day, 200k tokens/day (third-party summary, not the official page). Repo already has server/groq.ts (locked).
+   - Cloudflare Workers AI free: 10,000 neurons/day, no card (developers.cloudflare.com/workers-ai/platform/pricing). whisper-large-v3-turbo listed at $0.000513 per audio minute, so about 214 min/day by my arithmetic (estimate). bge-m3 multilingual embeddings and Llama-class chat models are in the catalog. He already has a Cloudflare login.
+   - Gemini free key (already planned, locked).
+   Arabic quality of these hosted models was NOT measured by me.
+3. Qwen3 0.6B/1.7B/4B (Apache-2.0, 119 languages per Qwen) is a cleaner licence than Gemma for an on-device model; quality/speed on a mid-range phone unmeasured.
+4. Video in the WebView without FFmpeg: WebCodecs (VideoEncoder/AudioEncoder, backed by Android MediaCodec) + a JS muxer (Mediabunny / chronomux, pure TS). No native plugin, hardware H.264 where the phone supports it. WebCodecs is Chrome 94+ for Android per general knowledge; I did NOT verify Android WebView support, it must be probed on the phone. Fallback: a small native MediaCodec plugin.
+5. WebGPU: Chrome 121+ on Android 12+ with Qualcomm/ARM GPUs (developer.chrome.com). Lets transformers.js run models on GPU in the browser; WebView support not verified.
+6. His own PC as the heavy engine for his phone over the same Wi-Fi (Electron app in "host" mode): free, full ffmpeg/local models, no third party. Only works when the PC is on and on the same network. It is a server again, so only if he wants it.
