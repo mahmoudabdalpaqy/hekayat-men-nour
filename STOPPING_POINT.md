@@ -80,3 +80,7 @@ Env: workspace PATH=/usr/bin:/bin:$HOME/node24/bin first (ffmpeg 4.4.2); JDK21 f
 
 ## Shared-core step 2: BookFileStorage seam
 server/bookStorage.ts adds BookFileStorage (put/get/delete/bytes) with Fs (unchanged tenants/<id>/books layout) and InMemory adapters. libraryStore delete + quota use it. Multer upload, /media streaming, migration and registry accounting stay fs-only on purpose (server concerns). Gate: 283/283 tests, tsc and lint clean.
+
+## Android shell step 1: Capacitor + APK workflow (not yet built into an APK)
+Added @capacitor/{core,cli,android}, android/ project, capacitor.config.ts (fails loudly without CAPACITOR_SERVER_URL; cleartext only for http LAN dev URLs), .github/workflows/android-apk.yml (workflow_dispatch, debug APK artifact; needs server_url input or DEFAULT_SERVER_URL). Generated android/.../capacitor.config.json is gitignored.
+Proven: `cap sync android` fails with the clear message without the URL and succeeds with it. NOT proven: Gradle build and the APK itself (no Android SDK here; the Actions run is the first real build), and nothing on a phone. Gate: 283/283, tsc and lint clean.
