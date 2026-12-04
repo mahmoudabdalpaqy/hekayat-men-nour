@@ -397,6 +397,8 @@ export const en: Record<keyof typeof ar, string> = {
   rd_page: 'p.',
   rd_delete: 'Delete note',
   rd_confirm_delete: 'Delete this note?',
+  rd_index: 'Book index',
+  rd_index_empty: 'No index was detected for this book. Move by page number with the buttons above.',
   'shf_title': 'Public book shelf',
   'shf_intro': 'The shelf lists legally published books: their details, licence and a link to read. The shelf does not host the book file or its text. Your own books stay private until you confirm your right, ask for review, a reviewer approves, and you press Publish.',
   'shf_pick': 'Pick a book from your library',

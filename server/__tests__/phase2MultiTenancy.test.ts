@@ -168,6 +168,23 @@ test('1 & 2 & 3. Physical disk isolation per tenant: Client A cannot read or del
   });
   assert.equal(pageRes.status, 403);
 
+  // Chapter index (mandate 9.2): owner gets the section list; another tenant gets 403
+  const secOwn = await fetch(`${baseUrl}/api/library/book/book_b_private/sections`, {
+    headers: { Authorization: `Bearer ${tenantBToken}` },
+  });
+  assert.equal(secOwn.status, 200);
+  const secOwnJson = (await secOwn.json()) as { bookId: string; totalPages: number; sections: Array<{ title: string; page: number }> };
+  assert.equal(secOwnJson.bookId, 'book_b_private');
+  assert.equal(Array.isArray(secOwnJson.sections), true);
+  for (const s of secOwnJson.sections) {
+    assert.equal(typeof s.title, 'string');
+    assert.equal(Number.isInteger(s.page), true);
+  }
+  const secForeign = await fetch(`${baseUrl}/api/library/book/book_b_private/sections`, {
+    headers: { Authorization: `Bearer ${tenantAToken}` },
+  });
+  assert.equal(secForeign.status, 403);
+
   // Client A cannot search Client B's book via RAG
   const searchRes = await fetch(`${baseUrl}/api/library/search`, {
     method: 'POST',

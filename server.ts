@@ -61,8 +61,14 @@ async function startServer() {
   }
 
   if (DEMO) {
-    // Demo mode is loopback only: nobody else on the network can reach the fake login.
-    app.listen(PORT, '127.0.0.1', () => console.log(`Hekayat Men Nour DEMO running on http://127.0.0.1:${PORT}`));
+    // Demo mode is loopback only by default: nobody else on the network can reach the fake login.
+    // The owner may explicitly opt in to a LAN bind (DEMO_HOST=0.0.0.0) to try the demo from a phone
+    // on the same Wi-Fi. Never the default, and warned about loudly.
+    const demoHost = process.env.DEMO_HOST?.trim() || '127.0.0.1';
+    if (demoHost !== '127.0.0.1' && demoHost !== 'localhost') {
+      console.warn(`WARNING: DEMO_HOST=${demoHost} exposes the demo (fake login, no real accounts) to your local network. Use only on a Wi-Fi you trust.`);
+    }
+    app.listen(PORT, demoHost, () => console.log(`Hekayat Men Nour DEMO running on http://${demoHost}:${PORT}`));
     return;
   }
   const HOST = process.env.HOST || '0.0.0.0'; // the desktop launcher sets HOST=127.0.0.1 (this PC only)

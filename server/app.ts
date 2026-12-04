@@ -791,6 +791,35 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
     });
   });
 
+  // Chapter index of one book (mandate 9.2): the detected sections in page order, first page of each.
+  // Owner or starter books only - the same rule as reading a page.
+  app.get('/api/library/book/:bookId/sections', security.requireAuth(), (req, res) => {
+    const auth = req.auth!;
+    const { bookId } = req.params;
+    if (!isValidSafeId(bookId)) {
+      res.status(400).json({ error: 'معرّف الكتاب غير صالح.' });
+      return;
+    }
+    const book = getBookIndex(bookId, undefined, dataDir);
+    if (!book) {
+      res.status(404).json({ error: 'الكتاب غير موجود في الفهرس.' });
+      return;
+    }
+    if (book.ownerId !== auth.uid && book.ownerId !== STARTER_OWNER_ID) {
+      res.status(403).json({ error: 'لا تملك صلاحية قراءة كتب عميل آخر.' });
+      return;
+    }
+    const seen = new Set<string>();
+    const sections: Array<{ title: string; page: number }> = [];
+    for (const c of [...book.chunks].sort((a, b) => a.pdfPageNumber - b.pdfPageNumber)) {
+      const title = c.section?.trim();
+      if (!title || seen.has(title)) continue;
+      seen.add(title);
+      sections.push({ title, page: c.pdfPageNumber });
+    }
+    res.json({ bookId, totalPages: book.totalPages, sections });
+  });
+
   // ---- Reader and personal library data: last position, bookmarks, notes, folders, book export. Per user, server-side. ----
   const readerFail = (res: express.Response, e: unknown) => {
     if (e instanceof ReaderError) { res.status(e.code === 'NOT_FOUND' ? 404 : e.code === 'LIMIT' ? 409 : 400).json({ error: e.message, code: e.code }); return; }

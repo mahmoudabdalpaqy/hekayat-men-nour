@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Bookmark, BookmarkCheck, StickyNote, Trash2 } from 'lucide-react';
+import { Bookmark, BookmarkCheck, ListTree, StickyNote, Trash2 } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { authFetch } from '../lib/apiClient';
 
@@ -14,6 +14,21 @@ export function ReaderTools({ bookId, page, onGoTo }: { bookId: string; page: nu
   const [noteText, setNoteText] = useState('');
   const [quote, setQuote] = useState('');
   const [msg, setMsg] = useState<string | null>(null);
+  // Chapter index (mandate 9.2): detected sections of this book, loaded on first open.
+  const [indexOpen, setIndexOpen] = useState(false);
+  const [sections, setSections] = useState<Array<{ title: string; page: number }> | null>(null);
+  const [sectionsErr, setSectionsErr] = useState(false);
+  const toggleIndex = async () => {
+    const next = !indexOpen;
+    setIndexOpen(next);
+    if (!next || sections !== null) return;
+    try {
+      const r = await authFetch(`/api/library/book/${encodeURIComponent(bookId)}/sections`);
+      if (!r.ok) throw new Error();
+      const j = (await r.json()) as { sections: Array<{ title: string; page: number }> };
+      setSections(j.sections);
+    } catch { setSectionsErr(true); }
+  };
 
   const load = useCallback(async () => {
     try {
@@ -50,7 +65,30 @@ export function ReaderTools({ bookId, page, onGoTo }: { bookId: string; page: nu
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E4E6E1] dark:border-[#243530] text-xs font-medium hover:bg-[#F3F4F1] dark:hover:bg-[#1E2E29]">
           <StickyNote className="w-4 h-4" /><span>{t('rd_use_selection')}</span>
         </button>
+        <button type="button" data-testid="rd-index" onClick={() => void toggleIndex()}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E4E6E1] dark:border-[#243530] text-xs font-medium hover:bg-[#F3F4F1] dark:hover:bg-[#1E2E29]">
+          <ListTree className="w-4 h-4" /><span>{t('rd_index')}</span>
+        </button>
       </div>
+      {indexOpen && (
+        <div data-testid="rd-index-panel" className="max-h-56 overflow-y-auto rounded-lg border border-[#E4E6E1] dark:border-[#243530] p-2">
+          {sectionsErr && <p className="text-xs text-red-700 dark:text-red-300">{t('rd_err')}</p>}
+          {!sectionsErr && sections === null && <p className="text-xs text-[#5E6D66]">...</p>}
+          {sections !== null && sections.length === 0 && <p className="text-xs text-[#5E6D66] dark:text-[#9DB3AB]">{t('rd_index_empty')}</p>}
+          {sections !== null && sections.length > 0 && (
+            <ul className="space-y-0.5">
+              {sections.map((s) => (
+                <li key={`${s.page}-${s.title}`}>
+                  <button type="button" data-testid="rd-index-item" onClick={() => onGoTo(s.page)}
+                    className={`w-full text-start px-2 py-1.5 rounded text-xs hover:bg-[#F3F4F1] dark:hover:bg-[#1E2E29] ${s.page === page ? 'font-bold text-[#0D5C46] dark:text-[#34D399]' : ''}`}>
+                    {s.title} <span className="text-[#5E6D66]">· {t('rd_page')} {s.page}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       {quote && <blockquote data-testid="rd-quote" className="border-s-4 border-[#0D5C46] ps-3 text-xs text-[#4F5E57] dark:text-[#A3B4AD]">{quote}</blockquote>}
       <div className="flex gap-2">
         <textarea data-testid="rd-note-text" value={noteText} onChange={(e) => setNoteText(e.target.value)} maxLength={4000} rows={2} placeholder={t('rd_note_ph')}
