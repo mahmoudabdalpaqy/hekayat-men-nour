@@ -38,6 +38,25 @@ export function LocalAiPanel() {
     } catch { setMsg('فشل الاتصال'); return null; } finally { setBusy(false); }
   };
 
+  // M9 storage guard: this device's own storage estimate is checked BEFORE any pull request is made.
+  // Low space refuses the download with a message and no network request for the model at all.
+  const pullWithGuard = async () => {
+    if (!quote) return;
+    try {
+      const est = await navigator.storage?.estimate?.();
+      if (est && typeof est.quota === 'number' && typeof est.usage === 'number') {
+        const free = est.quota - est.usage;
+        if (quote.sizeBytes * 1.1 > free) {
+          setMsg(`مرفوض: مساحة هذا الجهاز لا تكفي لتنزيل ${quote.name} (${gb(quote.sizeBytes)}). المتاح حسب تقدير المتصفح نحو ${gb(free)}. لم يبدأ أي تنزيل.`);
+          return;
+        }
+      }
+    } catch { /* no estimate available: the server-side disk check still guards */ }
+    if (!window.confirm(`تنزيل ${quote.name} بحجم ${gb(quote.sizeBytes)}؟ يُحفظ النموذج على هذا الجهاز فقط، ولا تستخدمه أي ميزة في التطبيق بعد.`)) return;
+    const r = await post('pull', { name: quote.name, confirmedSizeBytes: quote.sizeBytes });
+    if (r) { setMsg(`نُزّل ${quote.name}`); setQuote(null); void load(); }
+  };
+
   if (!d) return <div className={box} data-testid="local-ai-panel">{msg ?? '...'}</div>;
   return (
     <div className={box} data-testid="local-ai-panel">
@@ -78,7 +97,7 @@ export function LocalAiPanel() {
             <div className="text-xs space-y-1">
               <div>الحجم: {gb(quote.sizeBytes)} · المساحة الفارغة: {gb(quote.freeBytes)}</div>
               {quote.tooLarge ? <div className="text-red-600">أكبر من الحد المسموح لجهاز 8 جيجا. لن يُنزَّل.</div>
-                : <button className={btn} disabled={busy} onClick={async () => { const r = await post('pull', { name: quote.name, confirmedSizeBytes: quote.sizeBytes }); if (r) { setMsg(`نُزّل ${quote.name}`); setQuote(null); void load(); } }}>نزّل الآن ({gb(quote.sizeBytes)})</button>}
+                : <button className={btn} disabled={busy} data-testid="pull-now" onClick={() => void pullWithGuard()}>نزّل الآن ({gb(quote.sizeBytes)})</button>}
             </div>
           )}
         </div>
