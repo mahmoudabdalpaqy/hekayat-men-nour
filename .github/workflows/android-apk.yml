@@ -32,7 +32,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build bundled web app (standalone: one local profile, no login)
+      - name: Build the bundled web app (standalone, one local profile, no login)
         run: npm run build:standalone
 
       - name: Sync Capacitor
@@ -45,7 +45,7 @@ jobs:
 
       - uses: android-actions/setup-android@v3
 
-      - name: Build debug APK
+      - name: Build the debug APK
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon
 
