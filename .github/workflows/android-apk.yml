@@ -6,6 +6,13 @@ name: android-apk
 # keystore (Actions secret, owner-approved) is added.
 
 on:
+  # Push-triggered: workflow_dispatch only appears once this file exists on the default branch, and we
+  # push dev/v6.3 only. A push build keeps the APK artifact current on every green commit.
+  push:
+    branches: [dev/v6.3]
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
   workflow_dispatch:
 
 permissions:
