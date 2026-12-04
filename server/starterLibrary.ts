@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import { writeFileAtomic } from './atomicFile.ts';
 import path from 'node:path';
 import {
   DATA_DIR,
@@ -11,6 +10,7 @@ import {
 } from './libraryStore.ts';
 import { ensureTenantDirectories } from './tenantRegistry.ts';
 import { INDEX_VERSION } from './libraryStore.ts';
+import { getBookIndexStorage } from './bookStorage.ts';
 
 export interface StarterManifestEntry {
   id: string;
@@ -57,10 +57,10 @@ export async function ensureStarterLibrary(
   for (const entry of readStarterManifest(srcDir)) {
     const txtPath = path.join(srcDir, `${entry.id}.txt`);
     if (!fs.existsSync(txtPath)) continue;
-    const existing = path.join(dirs.indexes, `${entry.id}.json`);
-    if (fs.existsSync(existing)) {
-      let version = 0;
-      try { version = (JSON.parse(fs.readFileSync(existing, 'utf8')) as BookIndexFile).indexVersion ?? 0; } catch { /* unreadable: rebuild */ }
+    const storage = getBookIndexStorage(dataDir);
+    const existingIdx = storage.readIndex(STARTER_OWNER_ID, entry.id);
+    if (existingIdx) {
+      const version = existingIdx.indexVersion ?? 0;
       if (version >= INDEX_VERSION) {
         skipped.push(entry.id);
         continue;
@@ -83,12 +83,13 @@ export async function ensureStarterLibrary(
       sectionHeadings: readHeadings(srcDir, entry.id),
       dataDir,
     });
-    const idxPath = path.join(dirs.indexes, `${entry.id}.json`);
-    const idx = JSON.parse(fs.readFileSync(idxPath, 'utf8')) as BookIndexFile;
-    idx.licence = entry.licence;
-    idx.sourceUrl = entry.source;
-    idx.sourceName = entry.sourceName;
-    writeFileAtomic(idxPath, JSON.stringify(idx));
+    const idx = storage.readIndex(STARTER_OWNER_ID, entry.id);
+    if (idx) {
+      idx.licence = entry.licence;
+      idx.sourceUrl = entry.source;
+      idx.sourceName = entry.sourceName;
+      storage.writeIndex(idx);
+    }
     indexed.push(entry.id);
   }
   return { indexed, skipped };

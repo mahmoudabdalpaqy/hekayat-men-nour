@@ -9,6 +9,7 @@ import {
   getTenantPaths,
   isValidSafeTenantId,
 } from './tenantRegistry.ts';
+import { getBookIndexStorage } from './bookStorage.ts';
 
 export const STARTER_OWNER_ID = 'starter';
 export const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.resolve(process.cwd(), 'data');
@@ -372,8 +373,7 @@ export async function indexUploadedBook(params: {
     embeddingModel: embeddings.some((e) => e.length > 0) ? GEMINI_EMBEDDING_MODEL_ID : undefined,
   };
 
-  const indexFilePath = path.join(tenantDirs.indexes, `${params.bookId}.json`);
-  writeFileAtomic(indexFilePath, JSON.stringify(indexData));
+  getBookIndexStorage(baseDir).writeIndex(indexData);
 
   return {
     totalPages,
@@ -419,23 +419,7 @@ export function lexicalArabicScore(normalizedQuery: string, normalizedDoc: strin
  * Physically isolates one tenant's RAG search corpus from every other tenant.
  */
 export function loadTenantIndexedBooks(ownerId: string, dataDir = DATA_DIR): BookIndexFile[] {
-  if (!isValidSafeTenantId(ownerId)) return [];
-  const tenantPaths = getTenantPaths(dataDir, ownerId);
-  if (!fs.existsSync(tenantPaths.indexes)) return [];
-
-  const files = fs.readdirSync(tenantPaths.indexes).filter((f) => f.endsWith('.json'));
-  const books: BookIndexFile[] = [];
-  for (const file of files) {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(path.join(tenantPaths.indexes, file), 'utf8')) as BookIndexFile;
-      if (parsed.ownerId === ownerId) {
-        books.push(parsed);
-      }
-    } catch {
-      // skip corrupted file
-    }
-  }
-  return books;
+  return getBookIndexStorage(dataDir).listTenantIndexes(ownerId);
 }
 
 /**
@@ -444,49 +428,22 @@ export function loadTenantIndexedBooks(ownerId: string, dataDir = DATA_DIR): Boo
  */
 export function getBookIndex(bookId: string, ownerId?: string, dataDir = DATA_DIR): BookIndexFile | null {
   if (!isValidSafeTenantId(bookId)) return null;
-
+  const storage = getBookIndexStorage(dataDir);
   if (ownerId) {
     if (!isValidSafeTenantId(ownerId)) return null;
-    const tenantPaths = getTenantPaths(dataDir, ownerId);
-    const indexPath = path.join(tenantPaths.indexes, `${bookId}.json`);
-    if (!fs.existsSync(indexPath)) return null;
-    try {
-      return JSON.parse(fs.readFileSync(indexPath, 'utf8')) as BookIndexFile;
-    } catch {
-      return null;
-    }
+    return storage.readIndex(ownerId, bookId);
   }
-
-  const tenantsRoot = path.join(path.resolve(dataDir), 'tenants');
-  if (fs.existsSync(tenantsRoot)) {
-    for (const entry of fs.readdirSync(tenantsRoot, { withFileTypes: true })) {
-      if (!entry.isDirectory() || !isValidSafeTenantId(entry.name)) continue;
-      const idxPath = path.join(tenantsRoot, entry.name, 'indexes', `${bookId}.json`);
-      if (fs.existsSync(idxPath)) {
-        try {
-          return JSON.parse(fs.readFileSync(idxPath, 'utf8')) as BookIndexFile;
-        } catch {
-          return null;
-        }
-      }
-    }
-  }
-
-  return null;
+  return storage.findIndex(bookId);
 }
 
 export function deleteIndexedBook(bookId: string, ownerId?: string, dataDir = DATA_DIR): BookIndexFile | null {
   const existing = getBookIndex(bookId, ownerId, dataDir);
   if (!existing) return null;
 
-  const tenantPaths = getTenantPaths(dataDir, existing.ownerId);
-  const indexPath = path.join(tenantPaths.indexes, `${existing.bookId}.json`);
-  if (fs.existsSync(indexPath)) {
-    fs.unlinkSync(indexPath);
-  }
+  getBookIndexStorage(dataDir).deleteIndex(existing.ownerId, existing.bookId);
   if (existing.fileUrl) {
     const rawName = path.basename(existing.fileUrl.split('?')[0]);
-    const rawPath = path.join(tenantPaths.books, rawName);
+    const rawPath = path.join(getTenantPaths(dataDir, existing.ownerId).books, rawName);
     if (fs.existsSync(rawPath)) {
       fs.unlinkSync(rawPath);
     }
@@ -635,16 +592,11 @@ export async function reindexTenantEmbeddings(
   const reindexed: string[] = [];
   const skipped: string[] = [];
   if (!isValidSafeTenantId(ownerId)) return { reindexed, skipped };
+  const storage = getBookIndexStorage(dataDir);
   const tenantPaths = getTenantPaths(dataDir, ownerId);
-  if (!fs.existsSync(tenantPaths.indexes)) return { reindexed, skipped };
-  for (const file of fs.readdirSync(tenantPaths.indexes).filter((f) => f.endsWith('.json'))) {
-    const full = path.join(tenantPaths.indexes, file);
-    let book: BookIndexFile;
-    try {
-      book = JSON.parse(fs.readFileSync(full, 'utf8')) as BookIndexFile;
-    } catch {
-      continue;
-    }
+  for (const book of storage.listTenantIndexes(ownerId)) {
+    // Crash-resume checkpoint, an fs-only side file next to the fs adapter's index file (never read by search).
+    const full = path.join(tenantPaths.indexes, `${book.bookId}.json`);
     if (book.embeddingModel === model && book.chunks.every((c) => c.embedding.length > 0)) {
       skipped.push(book.bookId);
       continue;
@@ -673,7 +625,7 @@ export async function reindexTenantEmbeddings(
       c.embedding = vectors[i] ?? [];
     });
     book.embeddingModel = model;
-    writeFileAtomic(full, JSON.stringify(book));
+    storage.writeIndex(book);
     try { fs.unlinkSync(partialPath); } catch { /* none */ }
     reindexed.push(book.bookId);
   }

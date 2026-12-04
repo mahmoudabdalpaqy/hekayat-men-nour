@@ -72,3 +72,8 @@ Env: workspace PATH=/usr/bin:/bin:$HOME/node24/bin first (ffmpeg 4.4.2); JDK21 f
 - DEMO_HOST env: demo binds 127.0.0.1 by default; DEMO_HOST=0.0.0.0 (owner opt-in, loud warning) lets a phone on the same Wi-Fi open the demo. Verified binding + warning.
 - Push: be25ce1..901e2be pushed to dev/v6.3 tonight (one-shot token created/used/deleted; list verified).
 - Not done in 9.2: manual index correction UI, printed-page numbers in the index, in-book search box (route exists? no).
+
+## 2026-12-04 late: shared-core step 1 - BookIndexStorage seam (APK/desktop architecture)
+- Mahmoud delegated the architecture (Telegram 21:13): hosted free backend for shared online features (incl. Gemini behind a quota guard), APK + Windows clients, on-device storage for offline. Free only; no secrets in clients; lock stays until zero-cost is proven.
+- server/bookStorage.ts: BookIndexStorage interface + FsBookIndexStorage (same data/tenants layout as always, writeFileAtomic kept) + InMemoryBookIndexStorage (proves portability, previews the Android adapter). libraryStore + starterLibrary index reads/writes/deletes now go through the seam; raw book FILES still on fs (separate seam next).
+- Tests: server/__tests__/bookStorage.test.ts - one contract run against both adapters + engine functions proven against the swapped in-memory adapter + fs layout unchanged. Full gate green.
