@@ -10,6 +10,7 @@ import { lookupModelSize, pullModel, deleteModel, freeDiskBytes, ollamaModelsDir
 import { aiStatus, deviceCapabilities, detectOllama, recommendTier, concurrencyLimit, AI_TIERS } from './ai/AIOrchestrator.ts';
 import { SharingStore, ShareError, cleanBookMeta, SHARE_STATES, type ShareRecord, type ShareState } from './sharingStore.ts';
 import fs from 'fs';
+import { spawnSync } from 'child_process';
 import multer from 'multer';
 import { partDiskStorage } from './partStorage.ts';
 import path from 'path';
@@ -1765,6 +1766,26 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
     try { res.json(await deleteModel({ name: String(req.body?.name ?? '') })); } catch (e) { modelErr(res, e); }
   });
   app.get('/api/admin/ai-status', security.requireAuth(), security.requireRole('admin'), (_req, res) => { res.json(aiStatus()); });
+  // Services status for the admin dashboard (mandate 16): honest facts, display only; nothing here changes config.
+  let ffmpegCache: { at: number; available: boolean } | null = null;
+  app.get('/api/admin/services', security.requireAuth(), security.requireRole('admin'), (_req, res) => {
+    let dataDirWritable = false;
+    try { fs.writeFileSync(path.join(dataDir, '.probe'), 'ok'); fs.rmSync(path.join(dataDir, '.probe'), { force: true }); dataDirWritable = true; } catch { dataDirWritable = false; }
+    if (!ffmpegCache || Date.now() - ffmpegCache.at > 60_000) {
+      let available = false;
+      try { const r = spawnSync('ffmpeg', ['-version'], { timeout: 5000 }); available = r.status === 0; } catch { available = false; }
+      ffmpegCache = { at: Date.now(), available };
+    }
+    let starterReady = 0, starterTotal = 0;
+    try { const books = listStarterBooks(dataDir); starterTotal = books.length; starterReady = books.filter((b) => b.ready).length; } catch { /* counts stay 0 */ }
+    res.json({
+      server: { uptimeSec: Math.round(process.uptime()), node: process.version, platform: process.platform, memoryRssMB: Math.round(process.memoryUsage().rss / 1024 / 1024) },
+      dataDir: { writable: dataDirWritable, freeBytes: freeDiskBytes(dataDir) },
+      registry: { mode: 'local-json', firestoreMirrorConfigured: trustedFs.isConfigured() },
+      export: { zeroCostLocked: isZeroCostLocked(), ffmpegAvailable: ffmpegCache.available },
+      indexing: { starterBooksReady: starterReady, starterBooksTotal: starterTotal },
+    });
+  });
   app.get('/api/admin/zero-cost', security.requireAuth(), security.requireRole('admin'), (_req, res) => {
     res.json(zeroCostStatus());
   });
