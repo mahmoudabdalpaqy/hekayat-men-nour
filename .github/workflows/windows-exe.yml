@@ -1,0 +1,44 @@
+name: windows-exe
+
+# Builds the standalone Windows app (Electron shell + bundled local server) on a free windows runner.
+# The exe is not code-signed, so Windows SmartScreen will ask the owner to allow it once.
+
+on:
+  push:
+    branches: [dev/v6.3]
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build the bundled web app (standalone, one local profile, no login)
+        run: npm run build:standalone
+
+      - name: Package the portable Windows app
+        run: npx electron-builder --win portable --publish never
+
+      - name: List what was built
+        run: dir release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hekayat-windows
+          path: release/*.exe
+          retention-days: 30
