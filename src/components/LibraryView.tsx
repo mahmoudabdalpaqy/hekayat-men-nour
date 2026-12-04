@@ -237,7 +237,9 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
         estimatedCostUsd: payload.usage?.estimatedCostUsd ?? 0,
       });
 
-      // Reset form
+      // Reset form. The draft is then saved as this pristine state (saveFinal): the upload consumed the
+      // metadata, so a later restore must find the empty form, not the old values. Nothing is deleted -
+      // the older draft versions stay in the history ring (docs/DRAFTS_POLICY.md).
       setSelectedFile(null);
       setTitle('');
       setAuthor('');
@@ -248,6 +250,7 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
       setForceOcr(false);
       setCopyrightConfirmed(false);
       setShowUploadForm(false);
+      void draft.saveFinal({ title: '', author: '', category, publisher: '', edition: '', publishYear: '', volumesCount: 1, language });
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : t('lib_err_upload2'));
     } finally {

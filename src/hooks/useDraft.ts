@@ -155,6 +155,29 @@ export function useDraft<T>(opts: { uid: string | undefined; id: string; value: 
     setNotice('أُعيدت نسخة أقدم إلى الشاشة. سيُحفظ هذا النص كنسخة جديدة تلقائيا.');
   };
 
+  /**
+   * Record an exact value as the newest version, even when it is pristine. Used after a successful submit
+   * (e.g. a finished book upload) so the emptied form is what a later restore finds, instead of the consumed
+   * metadata coming back. Deletes nothing: every earlier version stays in the history ring on this device and
+   * on the server.
+   */
+  const saveFinal = async (v: T) => {
+    const c = clientRef.current; const key = keyRef.current;
+    if (!c || !key || !restoredRef.current) return;
+    const json = JSON.stringify(v);
+    if (json === lastSavedJson.current) return;
+    try {
+      const r = await c.saveLocal(key, v, 'local', seenRev.current);
+      seenRev.current = r.rev;
+      lastSavedJson.current = json;
+      try { channelRef.current?.postMessage({ key, rev: r.rev, content: v }); } catch { /* best-effort */ }
+      setState(await c.sync(key, api));
+    } catch (e) {
+      const head = await c.getHead(key).catch(() => undefined);
+      setState({ kind: 'failed', lastGoodAt: head?.updatedAt ?? null, message: e instanceof Error ? e.message : 'save failed' });
+    }
+  };
+
   const adoptConflict = async (cid: string) => {
     const c = clientRef.current; const key = keyRef.current;
     if (!c || !key) return;
@@ -172,5 +195,5 @@ export function useDraft<T>(opts: { uid: string | undefined; id: string; value: 
     setState(await c.sync(key, api));
   };
 
-  return { history, restoreVersion, conflicts, adoptConflict, discardConflict, state, notice, dismissNotice: () => setNotice(null), status: draftStatusText(state) };
+  return { history, restoreVersion, conflicts, adoptConflict, discardConflict, state, notice, dismissNotice: () => setNotice(null), status: draftStatusText(state), saveFinal };
 }
