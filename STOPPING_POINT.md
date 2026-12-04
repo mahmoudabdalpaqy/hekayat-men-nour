@@ -77,3 +77,6 @@ Env: workspace PATH=/usr/bin:/bin:$HOME/node24/bin first (ffmpeg 4.4.2); JDK21 f
 - Mahmoud delegated the architecture (Telegram 21:13): hosted free backend for shared online features (incl. Gemini behind a quota guard), APK + Windows clients, on-device storage for offline. Free only; no secrets in clients; lock stays until zero-cost is proven.
 - server/bookStorage.ts: BookIndexStorage interface + FsBookIndexStorage (same data/tenants layout as always, writeFileAtomic kept) + InMemoryBookIndexStorage (proves portability, previews the Android adapter). libraryStore + starterLibrary index reads/writes/deletes now go through the seam; raw book FILES still on fs (separate seam next).
 - Tests: server/__tests__/bookStorage.test.ts - one contract run against both adapters + engine functions proven against the swapped in-memory adapter + fs layout unchanged. Full gate green.
+
+## Shared-core step 2: BookFileStorage seam
+server/bookStorage.ts adds BookFileStorage (put/get/delete/bytes) with Fs (unchanged tenants/<id>/books layout) and InMemory adapters. libraryStore delete + quota use it. Multer upload, /media streaming, migration and registry accounting stay fs-only on purpose (server concerns). Gate: 283/283 tests, tsc and lint clean.

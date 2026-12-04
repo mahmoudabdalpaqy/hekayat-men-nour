@@ -106,6 +106,96 @@ export class InMemoryBookIndexStorage implements BookIndexStorage {
   }
 }
 
+/** Storage seam for raw book FILES (uploads). Server concerns (multer upload, media streaming,
+ *  migration, registry accounting) stay fs-only by design; the shared engine needs put/get/delete/bytes. */
+export interface BookFileStorage {
+  /** Store bytes under a server-chosen safe name; returns the stored file name (never client-chosen). */
+  put(ownerId: string, fileName: string, bytes: Buffer): string;
+  get(ownerId: string, fileName: string): Buffer | null;
+  delete(ownerId: string, fileName: string): void;
+  /** Total bytes of one tenant's stored book files (quota accounting). */
+  bytes(ownerId: string): number;
+}
+
+const safeName = (n: string) => /^[A-Za-z0-9_.-]+$/.test(n) && !n.includes('..');
+
+export class FsBookFileStorage implements BookFileStorage {
+  constructor(private readonly dataDir: string) {}
+  private dir(ownerId: string): string | null {
+    if (!isValidSafeTenantId(ownerId)) return null;
+    return getTenantPaths(this.dataDir, ownerId).books;
+  }
+  put(ownerId: string, fileName: string, bytes: Buffer): string {
+    const dir = this.dir(ownerId);
+    if (!dir || !safeName(fileName)) throw new Error('invalid owner or file name');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, fileName), bytes);
+    return fileName;
+  }
+  get(ownerId: string, fileName: string): Buffer | null {
+    const dir = this.dir(ownerId);
+    if (!dir || !safeName(fileName)) return null;
+    const p = path.join(dir, fileName);
+    return fs.existsSync(p) ? fs.readFileSync(p) : null;
+  }
+  delete(ownerId: string, fileName: string): void {
+    const dir = this.dir(ownerId);
+    if (!dir || !safeName(fileName)) return;
+    const p = path.join(dir, fileName);
+    if (fs.existsSync(p)) fs.unlinkSync(p);
+  }
+  bytes(ownerId: string): number {
+    const dir = this.dir(ownerId);
+    if (!dir || !fs.existsSync(dir)) return 0;
+    return fs.readdirSync(dir).reduce((acc, f) => {
+      try {
+        const st = fs.statSync(path.join(dir, f));
+        return acc + (st.isFile() ? st.size : 0);
+      } catch {
+        return acc;
+      }
+    }, 0);
+  }
+}
+
+export class InMemoryBookFileStorage implements BookFileStorage {
+  private readonly map = new Map<string, Buffer>();
+  put(ownerId: string, fileName: string, bytes: Buffer): string {
+    if (!safeName(fileName)) throw new Error('invalid file name');
+    this.map.set(`${ownerId}/${fileName}`, Buffer.from(bytes));
+    return fileName;
+  }
+  get(ownerId: string, fileName: string): Buffer | null {
+    return this.map.get(`${ownerId}/${fileName}`) ?? null;
+  }
+  delete(ownerId: string, fileName: string): void {
+    this.map.delete(`${ownerId}/${fileName}`);
+  }
+  bytes(ownerId: string): number {
+    let n = 0;
+    for (const [k, v] of this.map) if (k.startsWith(`${ownerId}/`)) n += v.length;
+    return n;
+  }
+}
+
+const fsFileAdapters = new Map<string, FsBookFileStorage>();
+let fileOverride: BookFileStorage | null = null;
+
+export function getBookFileStorage(dataDir: string): BookFileStorage {
+  if (fileOverride) return fileOverride;
+  const key = path.resolve(dataDir);
+  let a = fsFileAdapters.get(key);
+  if (!a) {
+    a = new FsBookFileStorage(key);
+    fsFileAdapters.set(key, a);
+  }
+  return a;
+}
+
+export function setBookFileStorageOverride(storage: BookFileStorage | null): void {
+  fileOverride = storage;
+}
+
 const fsAdapters = new Map<string, FsBookIndexStorage>();
 let override: BookIndexStorage | null = null;
 

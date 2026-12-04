@@ -9,7 +9,7 @@ import {
   getTenantPaths,
   isValidSafeTenantId,
 } from './tenantRegistry.ts';
-import { getBookIndexStorage } from './bookStorage.ts';
+import { getBookIndexStorage, getBookFileStorage } from './bookStorage.ts';
 
 export const STARTER_OWNER_ID = 'starter';
 export const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.resolve(process.cwd(), 'data');
@@ -443,10 +443,7 @@ export function deleteIndexedBook(bookId: string, ownerId?: string, dataDir = DA
   getBookIndexStorage(dataDir).deleteIndex(existing.ownerId, existing.bookId);
   if (existing.fileUrl) {
     const rawName = path.basename(existing.fileUrl.split('?')[0]);
-    const rawPath = path.join(getTenantPaths(dataDir, existing.ownerId).books, rawName);
-    if (fs.existsSync(rawPath)) {
-      fs.unlinkSync(rawPath);
-    }
+    getBookFileStorage(dataDir).delete(existing.ownerId, rawName);
   }
   return existing;
 }
@@ -558,7 +555,7 @@ export function getStorageStats(
 
   const tenantPaths = ensureTenantDirectories(dataDir, ownerId);
   const books = loadTenantIndexedBooks(ownerId, dataDir);
-  const booksBytes = dirSize(tenantPaths.books);
+  const booksBytes = getBookFileStorage(dataDir).bytes(ownerId);
   const audioBytes = dirSize(tenantPaths.audio);
   const videosBytes = dirSize(tenantPaths.videos);
   const imagesBytes = dirSize(tenantPaths.images);

@@ -6,11 +6,16 @@ import path from 'node:path';
 import {
   FsBookIndexStorage,
   InMemoryBookIndexStorage,
+  InMemoryBookFileStorage,
   setBookIndexStorageOverride,
+  setBookFileStorageOverride,
+  getBookFileStorage,
   type BookIndexStorage,
+  type BookFileStorage,
 } from '../bookStorage.ts';
 import { getBookIndex, loadTenantIndexedBooks, deleteIndexedBook, type BookIndexFile } from '../libraryStore.ts';
 
+const TENANT = 'uid_t';
 const makeBook = (ownerId: string, bookId: string): BookIndexFile => ({
   bookId,
   ownerId,
@@ -76,6 +81,41 @@ contract('FsBookIndexStorage', () => {
   return { storage: new FsBookIndexStorage(dir), cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 });
 contract('InMemoryBookIndexStorage', () => ({ storage: new InMemoryBookIndexStorage(), cleanup: () => {} }));
+
+describe('BookFileStorage adapters satisfy the same contract', () => {
+  afterEach(() => setBookFileStorageOverride(null));
+
+  const fileContract = (make: () => BookFileStorage) => {
+    const s = make();
+    const name = s.put(TENANT, 'book_1.txt', Buffer.from('hello book'));
+    assert.equal(name, 'book_1.txt');
+    assert.equal(s.get(TENANT, 'book_1.txt')?.toString(), 'hello book');
+    assert.equal(s.get(TENANT, 'missing.txt'), null);
+    assert.equal(s.bytes(TENANT), 10);
+    s.put(TENANT, 'book_2.txt', Buffer.from('xy'));
+    assert.equal(s.bytes(TENANT), 12);
+    s.delete(TENANT, 'book_1.txt');
+    assert.equal(s.get(TENANT, 'book_1.txt'), null);
+    assert.equal(s.bytes(TENANT), 2);
+    // tenant isolation + unsafe names rejected
+    assert.equal(s.get('owner-b', 'book_2.txt'), null);
+    assert.throws(() => s.put(TENANT, '../evil.txt', Buffer.from('x')));
+  };
+
+  it('in-memory adapter', () => {
+    fileContract(() => new InMemoryBookFileStorage());
+  });
+
+  it('fs adapter over a real temp data dir (same layout the app always used)', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bookfiles-'));
+    try {
+      fileContract(() => getBookFileStorage(dir));
+      assert.ok(fs.existsSync(path.join(dir, 'tenants', TENANT, 'books', 'book_2.txt')));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('the engine runs against any adapter (seam override)', () => {
   afterEach(() => setBookIndexStorageOverride(null));
