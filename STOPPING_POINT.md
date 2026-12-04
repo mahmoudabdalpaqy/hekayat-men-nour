@@ -84,3 +84,6 @@ server/bookStorage.ts adds BookFileStorage (put/get/delete/bytes) with Fs (uncha
 ## Android shell step 1: Capacitor + APK workflow (not yet built into an APK)
 Added @capacitor/{core,cli,android}, android/ project, capacitor.config.ts (fails loudly without CAPACITOR_SERVER_URL; cleartext only for http LAN dev URLs), .github/workflows/android-apk.yml (workflow_dispatch, debug APK artifact; needs server_url input or DEFAULT_SERVER_URL). Generated android/.../capacitor.config.json is gitignored.
 Proven: `cap sync android` fails with the clear message without the URL and succeeds with it. NOT proven: Gradle build and the APK itself (no Android SDK here; the Actions run is the first real build), and nothing on a phone. Gate: 283/283, tsc and lint clean.
+
+## Standalone decision (Mahmoud, 2026-12-04): no server
+Capacitor now bundles the demo-mode web build (webDir dist-demo), no server URL; CAPACITOR_SERVER_URL is dev-only. Workflow no longer needs a URL. Proven: `cap sync android` copies dist-demo and writes a config with no server.url. NOT proven: Gradle/APK build, anything on a phone. The bundled UI cannot answer its /api calls yet (step 3 of docs/ON_DEVICE_ARCHITECTURE.md), so the APK is a shell. Plans: docs/ON_DEVICE_ARCHITECTURE.md, research: docs/ON_DEVICE_RESEARCH.md. Push is held: workflow file needs a token with Workflows permission.

@@ -1,19 +1,12 @@
 name: android-apk
 
 # Builds the debug APK on GitHub's free runner (repo is public: no minutes billed).
-# The APK is a thin client of the hosted backend, so the backend URL is a required input.
-# After the first real deploy, set the DEFAULT_SERVER_URL env below to the live URL so a click builds a working APK.
+# Standalone app: the demo-mode web build is bundled into the APK, no backend URL.
+# Debug key is regenerated on each CI run, so a later build will not install over an earlier one until a stable
+# keystore (Actions secret, owner-approved) is added.
 
 on:
   workflow_dispatch:
-    inputs:
-      server_url:
-        description: 'Backend URL the APK connects to (https://…onrender.com). Leave empty to use the default below.'
-        required: false
-        type: string
-
-env:
-  DEFAULT_SERVER_URL: ''
 
 permissions:
   contents: read
@@ -32,23 +25,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build web app (also proves the web build is not broken)
-        run: npm run build
+      - name: Build bundled web app (demo mode, local stand-ins, no login)
+        run: npm run build:demo
 
-      - name: Resolve backend URL
-        id: url
-        run: |
-          URL="${{ inputs.server_url || env.DEFAULT_SERVER_URL }}"
-          if [ -z "$URL" ]; then
-            echo 'No backend URL: pass server_url or set DEFAULT_SERVER_URL in the workflow after the first deploy.' >&2
-            exit 1
-          fi
-          echo "server_url=$URL" >> "$GITHUB_OUTPUT"
-
-      - name: Sync Capacitor (bakes the backend URL into the APK)
+      - name: Sync Capacitor
         run: npx cap sync android
-        env:
-          CAPACITOR_SERVER_URL: ${{ steps.url.outputs.server_url }}
 
       - uses: actions/setup-java@v4
         with:
