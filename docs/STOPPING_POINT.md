@@ -654,3 +654,6 @@ Run 47556796513: build success, clean-install-test success. Asset 231,221,151 by
 
 ## 21:38 - Summary page range
 From/to page inputs in the library header (LibraryView) feed fromPage/toPage to the existing summarize route. scripts/summary-range-browser.mjs ALL PASS in real Chrome.
+
+## 22:03 - Release for 2c1f0cb
+Run 47561404190: build success, clean-install-test success. Asset 231,221,554 bytes, sha256 4ab755bf5be42b94cf7396b443ad7ddcd1b4be64c30674bd1f45530ec4f2bef8 (re-downloaded, matched the release notes).
