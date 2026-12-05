@@ -2,6 +2,7 @@ import { useI18n } from '../i18n';
 import { Download, Film, Plus, Send } from 'lucide-react';
 import { useStudioData } from '../contexts/StudioDataContext';
 import { AuthorizedDownloadLink, AuthorizedVideo } from './AuthorizedMedia';
+import { VideoPipelinePanel } from './VideoPipelinePanel';
 
 interface VideoLibraryViewProps {
   onOpenStudio: (storyId?: string, mode?: 'whiteboard' | 'infographic' | 'storytelling', projectId?: string) => void;
@@ -30,6 +31,8 @@ export function VideoLibraryView({ onOpenStudio, onSendToPublishing }: VideoLibr
           <span>{t('vl_new')}</span>
         </button>
       </div>
+
+      <VideoPipelinePanel />
 
       {videoProjects.length === 0 ? (
         <div className="bg-white dark:bg-[#16211E] border border-[#E4E6E1] dark:border-[#243530] rounded-xl py-16 px-6 text-center space-y-3">
