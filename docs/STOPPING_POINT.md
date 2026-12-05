@@ -265,3 +265,16 @@ Proven in the built app in headless Chrome (real typing, mouse-free submit, 40 s
 الصفحة المطبوعة: 151 · عنوان مطابق: «غزوة بدر الكبرى» · passage text · «فتح الصفحة الأصلية».
 
 Gates: tsc clean, eslint clean, 314/314 tests, build:standalone ok.
+
+## 2026-12-05 14:19 — the Windows build now succeeds on the free runner
+
+Every previous `windows-exe` run failed at step 5 (`build:starter`) because the starter bundle was generated from
+`data/`, which is not in the repo. Fix: the built bundle is committed under `desktop/starter-bundle` (6.1 MB,
+three OpenITI books), `buildStarterBundle.mjs` copies it when `data/` is absent, and electron-builder packages it
+(`build.files`). Proven by hiding `data/` locally and by the real run:
+
+- run 47518351793 on `8307d9e`: all steps green (install, build:standalone, package portable Windows app, upload).
+- artifact `hekayat-windows`, 231,214,633 bytes, not expired.
+
+Commit `8307d9e` is on `dev/v6.3` on GitHub. Next: get the exe to a Windows machine and test a clean install
+(the app must provision ffmpeg itself on first run, with log lines), then the delivery report to the owner.
