@@ -5,14 +5,10 @@ name: android-apk
 # The release keystore and its password live in this repo's Actions secrets, never in the repository.
 # One stable key means a later build installs over an earlier one.
 
+# Scope decision (owner, 2026-12-05 13:12): the app ships on Windows only. No APK builds and no mobile
+# testing. This workflow is kept for the record but no longer runs on a push; it can only be started by
+# hand, and the android/ folder is out of scope until the owner says otherwise.
 on:
-  # Push-triggered: workflow_dispatch only appears once this file exists on the default branch, and we
-  # push dev/v6.3 only. A push build keeps the APK artifact current on every green commit.
-  push:
-    branches: [dev/v6.3]
-    paths-ignore:
-      - 'docs/**'
-      - '**.md'
   workflow_dispatch:
 
 permissions:

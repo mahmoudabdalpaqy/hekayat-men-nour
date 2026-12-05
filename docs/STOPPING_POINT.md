@@ -144,3 +144,35 @@ Losing it means never being able to update the installed app.
   book uploaded through the UI (same `hybridSearchLibrary` the route calls), but the scripted click on
   «بحث دلالي» produced no result cards. Needs one more look before search is called verified end to end.
 - Gates: tsc clean, eslint clean, **301/301 tests**, build:standalone ok.
+
+## 2026-12-05 13:12 — scope: Windows only, Android dropped
+
+Owner decision, relayed by main: «تطبيق حياة من نور يبقى على الكمبيوتر بس وسيبك من APK الوقت خالص».
+So: no APK builds, no mobile build, no testing on his phone. The app ships as a Windows desktop app, and the
+delivery point is a complete Windows build that installs and provisions itself on a clean machine.
+
+- `.github/workflows/android-apk.yml` no longer runs on a push (manual dispatch only, kept for the record).
+- `android/` stays in the tree but is out of scope; nothing in the Windows path depends on it.
+- The signed APK work from earlier is history, not a deliverable. The keystore note stays only so the
+  owner's copy is not lost.
+
+Remaining work, in this order (19 items, was 20):
+1. 7.1 unified AI layer (device capability, model manager, scheduler, failure log).
+2. 7.2 model tiers + download/delete UI.
+3. 7.3 optional Ollama connector.
+4. 8.2 shared public library (licence, publisher, year).
+5. 8.3 book discovery engine.
+6. 9.2 chapter index + manual correction + in-book search + notes, bookmarks, last position.
+7. 10 summaries engine (modes, six levels, summary record).
+8. 11 knowledge encyclopedia.
+9. 12 full story studio (event splitting, per-event sources, version history, five-state separation).
+10. 13 video factory pipeline (12 stages, auto/interactive, resume, preview, WebCodecs) + voice recording, SFX.
+11. 14 sharing and publishing workflow (7 states, requests, rejection, withdrawal, reports, copyright).
+12. 15 academy (paths, lessons, quizzes, flashcards, progress).
+13. 16 remaining admin gaps (reports count, contributions list).
+14. 17.9 account deletion and export-all-my-data.
+15. 18 UX and interface pass.
+16. 20.4-20.7 tests for the features that do not exist yet.
+17. 21 general migration runner (version, verification, log, resume, rollback).
+18. 24 final acceptance criteria + 25 final report.
+19. The Windows delivery: a complete build that installs itself on a clean machine (the delivery point).

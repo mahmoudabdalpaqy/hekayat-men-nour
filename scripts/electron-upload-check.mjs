@@ -30,11 +30,13 @@ console.log('page:', page.url);
 
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 await new Promise((r) => (ws.onopen = r));
-let id = 0; const pend = new Map(); const failed = new Set(); const errors = [];
+let id = 0; const pend = new Map(); const failed = new Set(); const errors = []; const searchCalls = []; const apiCalls = [];
 ws.onmessage = (m) => {
   const d = JSON.parse(m.data);
   if (d.id && pend.has(d.id)) { pend.get(d.id)(d); pend.delete(d.id); return; }
   if (d.method === 'Network.responseReceived' && d.params.response.status >= 400) failed.add(`${d.params.response.status} ${d.params.response.url.replace(/^http:\/\/127\.0\.0\.1:\d+/, '')}`);
+  if (d.method === 'Network.requestWillBeSent' && /\/api\//.test(d.params.request.url)) apiCalls.push(`${d.params.request.method} ${d.params.request.url.replace(/^http:\/\/127\.0\.0\.1:\d+/, '')}`);
+  if (d.method === 'Network.responseReceived' && /api\/library\/search/.test(d.params.response.url)) searchCalls.push(`response ${d.params.response.status}`);
   if (d.method === 'Runtime.exceptionThrown') errors.push((d.params.exceptionDetails?.exception?.description ?? '').slice(0, 200));
 };
 const send = (method, params = {}) => new Promise((r) => { const i = ++id; pend.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
@@ -76,14 +78,20 @@ console.log('upload finished:', await waitFor((t) => t.includes(TITLE) && !t.inc
 
 // search the uploaded book
 const searchInput = 'input[placeholder*="كيف استقبل"]';
-await ev(`(()=>{const i=document.querySelector(${JSON.stringify(searchInput)}); i.focus(); const s=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; s.call(i,'غزوة بدر'); i.dispatchEvent(new Event('input',{bubbles:true})); return i.value})()`);
-await send('Input.insertText', { text: ' ' });
-await send('Input.dispatchKeyEvent', { type: 'keyDown', windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8, key: 'Backspace' });
-await send('Input.dispatchKeyEvent', { type: 'keyUp', windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8, key: 'Backspace' });
-await sleep(400);
+await ev(`(()=>{const i=document.querySelector(${JSON.stringify(searchInput)}); i.focus(); i.select(); return i.value})()`);
+for (const ch of [...'غزوة بدر']) {
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', text: ch, unmodifiedText: ch, key: ch });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch });
+  await sleep(80);
+}
+await sleep(700);
+console.log('field value after typing:', await ev(`document.querySelector(${JSON.stringify(searchInput)}).value`));
+await ev(`(()=>{window.__submits=0; document.addEventListener('submit',()=>{window.__submits++},true); return true})()`);
+console.log('button info:', await ev(`(()=>{const b=[...document.querySelectorAll('button')].find(x=>/بحث دلالي/.test(x.textContent)); if(!b) return 'missing'; const f=b.closest('form'); return JSON.stringify({type:b.type, disabled:b.disabled, inForm:!!f, inputInSameForm:!!(f&&f.querySelector('input[placeholder*="كيف استقبل"]'))})})()`));
 console.log('search click:', await ev(`(()=>{const b=[...document.querySelectorAll('button')].find(x=>/بحث دلالي|بحث/.test(x.textContent)&&!x.disabled); if(!b) return 'missing'; b.click(); return b.textContent.trim()})()`));
 await waitFor((t) => t.includes('النصوص الأصلية') || t.includes('مكتبتك المفهرسة فارغة') || /Cannot read properties/.test(t), 90000, 'search results');
 await sleep(1500);
+console.log('submits seen:', await ev('window.__submits'), '| value now:', await ev(`document.querySelector(${JSON.stringify(searchInput)}).value`));
 const redBox = await ev(`document.querySelector('.bg-red-50')?.innerText || null`);
 const openPageButtons = await ev(`[...document.querySelectorAll('button')].filter(b=>/فتح الصفحة/.test(b.textContent)).length`);
 const summaryOff = await ev(`!!document.querySelector('[data-testid=lib-summary-off]')`);
@@ -106,6 +114,7 @@ const files = fs.readdirSync(DOWNLOADS).map((f) => {
   return `${f} (${st.size} bytes) starts: ${head}`;
 });
 console.log('downloaded files:', files.length ? files : '(none)');
+console.log('api calls:', apiCalls.slice(-12).join(' | ') || '(none)');
 console.log('failed requests:', [...failed].join(' | ') || '(none)');
 console.log('page errors:', [...new Set(errors)].join(' | ') || '(none)');
 const shot = await send('Page.captureScreenshot', { format: 'png' });
