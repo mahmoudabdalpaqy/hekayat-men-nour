@@ -6,6 +6,7 @@ import { demoAdminLookup, demoVerifier, isDemoMode } from './server/demoMode.ts'
 import { DATA_DIR } from './server/libraryStore.ts';
 import { isZeroCostLocked } from './server/costPolicy.ts';
 import { acquireInstanceLock, resolvePort } from './server/runtimeConfig.ts';
+import { runMigrations } from './server/schemaMigrations.ts';
 import { embedStarterLibrary, ensureStarterLibrary } from './server/starterLibrary.ts';
 
 // The host sets PORT (Render, Cloud Run, ...); 3000 only for local development.
@@ -27,6 +28,17 @@ async function startServer() {
     process.exit(1);
   }
   for (const sig of ['SIGTERM', 'SIGINT'] as const) process.on(sig, () => { lock.release(); process.exit(0); });
+  // Schema versions (mandate 21): applied once each, recorded in data/schema-state.json. A data folder from a newer
+  // build stops the start instead of being rewritten by an older app.
+  try {
+    const m = await runMigrations({ dataDir: DATA_DIR });
+    if (m.applied.length) console.log(`schema: applied ${m.applied.map((a) => a.version).join(', ')} (now ${m.toVersion})`);
+    else console.log(`schema: up to date (${m.toVersion})`);
+  } catch (e) {
+    console.error(`FATAL: ${e instanceof Error ? e.message : String(e)}`);
+    lock.release();
+    process.exit(1);
+  }
   ensureStarterLibrary()
     .then((r) => {
       if (r.indexed.length) console.log('Starter library indexed:', r.indexed.join(', '));

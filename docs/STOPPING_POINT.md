@@ -361,3 +361,20 @@ tests were writing into the real data folder, which made two other test files fa
 Each test now gets its own `ZERO_COST_STATE_DIR` and resets the policy before and after.
 
 Gates: tsc clean, eslint clean, 342/342 tests.
+
+## 2026-12-05 15:49 — video project flow (20.6) and schema versions (21)
+
+**20.6 video tests** (`server/__tests__/videoProjectFlow.test.ts`): creating a project, editing its scenes,
+changing the voice, an interrupted export, resuming it, a closed browser, restoring state, and checking the final
+file. The export in the resume test is a real ffmpeg run whose output is then read back with ffprobe: 320×180,
+duration about as long as the scene, video stream present. An aborted export leaves the project draft at the same
+revision, so nothing has to be rebuilt. Losing `manifest.json` (a crash between writes) does not lose the project,
+and a tampered newest version falls back to the last intact one and reports which revision it skipped.
+
+**21 schema versions** (`server/schemaMigrations.ts`): numbered migrations, each with a description and the data
+it touches; applied once, in order; recorded with a timestamp in `data/schema-state.json`. A gap in the numbering
+is refused, a failing migration stops the run and is retried next start, and a data folder written by a newer build
+is refused rather than downgraded. Wired into `server.ts` before the app starts serving. Proven by starting the
+server for real: it logged `schema: applied 1 (now 1)` and wrote the state file.
+
+Gates: tsc clean, eslint clean, 362/362 tests.
