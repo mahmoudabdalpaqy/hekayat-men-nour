@@ -588,3 +588,10 @@ not know about them. Export now includes `academy.attempts`, delete now removes 
 unit-tested). The audit line that said "no delete-account or export route found" was stale: both routes exist
 (`GET /api/account/export`, `DELETE /api/account`, tested in `accountData.test.ts`). Not re-run in a browser here.
 Gates: tsc clean, eslint clean, 431/431 tests.
+
+## 19:25 - Firestore rules tests re-run
+
+`npm run test:rules` with JDK 21 (`JAVA_HOME=/home/sandbox/jdk21`): 86 tests, 86 pass, 0 fail, 0 skipped, 18 suites, at
+66872ff. The PERMISSION_DENIED lines in the log are the denials the tests expect. A first run failed to start with
+"port taken" because a leftover emulator from an earlier killed run held 8181; killing it and re-running gave the result
+above. This proves the rules file against the emulator only, not that the rules are deployed to Firebase.
