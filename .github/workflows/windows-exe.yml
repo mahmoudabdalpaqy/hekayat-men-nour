@@ -17,6 +17,8 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
     steps:
       - uses: actions/checkout@v4
 
@@ -24,6 +26,11 @@ jobs:
         with:
           node-version: 24
           cache: npm
+
+      - name: Read the package version
+        id: ver
+        shell: bash
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
 
       - name: Install dependencies
         run: npm ci
@@ -78,3 +85,90 @@ jobs:
           gh release upload "$tag" release/*.exe
           echo "release: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${tag}"
           echo "sha256: ${sha}"
+
+  # A clean-machine test: a fresh windows runner that has never seen this repo. It does what Mahmoud will do:
+  # download the public release asset anonymously, check it against the SHA-256 in the release notes, and run it.
+  # No checkout, no npm. PATH is cut down to the Windows folders so node, ffmpeg and git on the runner image cannot
+  # be what makes the app work. The app runs its built-in smoke mode (HEKAYAT_SMOKE): it starts its own server,
+  # opens its window, and writes a screenshot of what it showed. We then look at the files it left behind.
+  clean-install-test:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - name: Download the public release asset like a user would, and verify its hash
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = '${{ needs.build.outputs.version }}'
+          $tag = "win-$ver"
+          $rel = Invoke-RestMethod "https://api.github.com/repos/${{ github.repository }}/releases/tags/$tag"
+          $asset = $rel.assets | Where-Object { $_.name -like '*.exe' } | Select-Object -First 1
+          $want = ([regex]::Match($rel.body, 'SHA-256:\s*([0-9a-f]{64})')).Groups[1].Value
+          if (-not $want) { throw 'no SHA-256 in the release notes' }
+          New-Item -ItemType Directory -Force C:\clean | Out-Null
+          Invoke-WebRequest $asset.browser_download_url -OutFile "C:\clean\$($asset.name)"
+          $got = (Get-FileHash "C:\clean\$($asset.name)" -Algorithm SHA256).Hash.ToLower()
+          "asset=$($asset.name) bytes=$((Get-Item "C:\clean\$($asset.name)").Length) sha256=$got expected=$want"
+          if ($got -ne $want) { throw 'download does not match the SHA-256 in the release notes' }
+          "EXE=C:\clean\$($asset.name)" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      - name: Machine state before the first run
+        shell: pwsh
+        run: |
+          "APPDATA exists: $(Test-Path $env:APPDATA)"
+          "Hekayat folders before: $(@(Get-ChildItem $env:APPDATA -Directory -Filter 'hekayat*' -ErrorAction SilentlyContinue).Count)"
+          Get-ChildItem $env:APPDATA | Select-Object -ExpandProperty Name | Out-String
+
+      - name: First run (clean profile, trimmed PATH)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = 'C:\Windows\System32;C:\Windows'
+          $env:HEKAYAT_SMOKE = 'C:\clean\first.png'
+          $p = Start-Process -FilePath $env:EXE -PassThru
+          if (-not $p.WaitForExit(240000)) { $p.Kill(); throw 'first run did not finish within 240 s' }
+          "exit code: $($p.ExitCode)"
+          if (-not (Test-Path C:\clean\first.png)) { throw 'no screenshot was written: the window never loaded' }
+          "screenshot bytes: $((Get-Item C:\clean\first.png).Length)"
+
+      - name: What the first run left behind, and is the screenshot a real page
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $bmp = [System.Drawing.Bitmap]::FromFile('C:\clean\first.png')
+          $seen = @{}
+          for ($x = 0; $x -lt $bmp.Width; $x += [Math]::Max(1, [int]($bmp.Width / 40))) {
+            for ($y = 0; $y -lt $bmp.Height; $y += [Math]::Max(1, [int]($bmp.Height / 40))) { $seen[$bmp.GetPixel($x, $y).ToArgb()] = 1 }
+          }
+          "screenshot $($bmp.Width)x$($bmp.Height), distinct sampled colours: $($seen.Count)"
+          $bmp.Dispose()
+          $rootItem = Get-ChildItem $env:APPDATA -Directory -Filter 'hekayat*' | Select-Object -First 1
+          if (-not $rootItem) { throw 'the app created no profile folder under APPDATA' }
+          $root = $rootItem.FullName
+          "profile folder: $root"
+          Get-ChildItem $root -Recurse -Depth 3 -ErrorAction SilentlyContinue | Select-Object -First 40 -ExpandProperty FullName | Out-String
+          $ff = Get-ChildItem $root -Recurse -Filter ffmpeg.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          "ffmpeg installed by the app: $([bool]$ff) $($ff.FullName)"
+          $data = Join-Path $root 'data'
+          "data folder exists: $(Test-Path $data)"
+          if ($seen.Count -lt 6) { throw 'the screenshot looks blank (fewer than 6 colours)' }
+          if (-not (Test-Path $data)) { throw 'the app made no data folder' }
+
+      - name: Second run (profile already exists, must start without downloading again)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = 'C:\Windows\System32;C:\Windows'
+          $env:HEKAYAT_SMOKE = 'C:\clean\second.png'
+          $t0 = Get-Date
+          $p = Start-Process -FilePath $env:EXE -PassThru
+          if (-not $p.WaitForExit(240000)) { $p.Kill(); throw 'second run did not finish within 240 s' }
+          "second run took $([int]((Get-Date) - $t0).TotalSeconds) s, exit code $($p.ExitCode)"
+          if (-not (Test-Path C:\clean\second.png)) { throw 'no screenshot on the second run' }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: clean-install-screenshots
+          path: C:\clean\*.png
+          retention-days: 14
