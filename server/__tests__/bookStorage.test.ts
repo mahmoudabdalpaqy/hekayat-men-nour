@@ -73,6 +73,24 @@ const contract = (name: string, makeStorage: () => { storage: BookIndexStorage; 
         cleanup();
       }
     });
+
+    it('keeps resumable embeddings progress per tenant and clears it on delete', async () => {
+      const { storage, cleanup } = makeStorage();
+      try {
+        assert.equal(await storage.readPartial('uid_a', 'book1'), null, 'no progress yet');
+        const partial = { model: 'm1', chunkCount: 3, sig: '42', vectors: [[1, 0], [0, 1]] };
+        await storage.writePartial('uid_a', 'book1', partial);
+        assert.deepEqual(await storage.readPartial('uid_a', 'book1'), partial);
+        assert.equal(await storage.readPartial('uid_b', 'book1'), null, 'another tenant never sees it');
+        await storage.deletePartial('uid_a', 'book1');
+        assert.equal(await storage.readPartial('uid_a', 'book1'), null);
+        await storage.writePartial('uid_a', 'book1', partial);
+        await storage.deleteIndex('uid_a', 'book1');
+        assert.equal(await storage.readPartial('uid_a', 'book1'), null, 'deleting the book clears its progress');
+      } finally {
+        cleanup();
+      }
+    });
   });
 };
 

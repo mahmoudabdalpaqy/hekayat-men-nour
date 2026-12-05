@@ -1,5 +1,4 @@
 import fs from 'fs';
-import { writeFileAtomic } from './atomicFile.ts';
 import path from 'path';
 import { embedLocal, LOCAL_EMBEDDING_MODEL_ID } from './localEmbeddings.ts';
 import { embedTexts, ocrPdfWithGemini, type UsageMetrics } from './ai/AIOrchestrator.ts';
@@ -455,40 +454,39 @@ export async function reindexTenantEmbeddings(
   const skipped: string[] = [];
   if (!isValidSafeTenantId(ownerId)) return { reindexed, skipped };
   const storage = getBookIndexStorage(dataDir);
-  const tenantPaths = getTenantPaths(dataDir, ownerId);
   for (const book of await storage.listTenantIndexes(ownerId)) {
-    // Crash-resume checkpoint, an fs-only side file next to the fs adapter's index file (never read by search).
-    const full = path.join(tenantPaths.indexes, `${book.bookId}.json`);
     if (book.embeddingModel === model && book.chunks.every((c) => c.embedding.length > 0)) {
       skipped.push(book.bookId);
       continue;
     }
-    // Progress is kept in a side file (never read by search) so a kill, a sleep or a restart resumes instead of starting the book again.
-    const partialPath = `${full}.partial`;
-    const sig = String(book.chunks.reduce((n, c) => n + c.text.length, 0)); // text changed since the partial was written: do not reuse it
+    // Progress goes through the storage seam (never read by search), so a kill, a sleep or a restart
+    // resumes instead of starting the book again - on the desktop and on the phone alike.
+    const sig = String(book.chunks.reduce((n, c) => n + c.text.length, 0)); // text changed since the checkpoint was written: do not reuse it
     let vectors: number[][] = [];
-    try {
-      const part = JSON.parse(fs.readFileSync(partialPath, 'utf8')) as { model: string; chunkCount: number; sig?: string; vectors: number[][] };
-      if (part.model === model && part.chunkCount === book.chunks.length && part.sig === sig && part.vectors.length <= book.chunks.length) vectors = part.vectors;
-    } catch { /* no usable partial file: start from zero */ }
+    const part = await storage.readPartial(ownerId, book.bookId);
+    if (part && part.model === model && part.chunkCount === book.chunks.length && part.sig === sig && part.vectors.length <= book.chunks.length) {
+      vectors = part.vectors;
+    }
     const batchSize = opts.batchSize ?? 32;
     const saveEvery = opts.saveEvery ?? 160;
     let sinceSave = 0;
-    const savePartial = () => writeFileAtomic(partialPath, JSON.stringify({ model, chunkCount: book.chunks.length, sig, vectors }));
     while (vectors.length < book.chunks.length) {
       const batch = book.chunks.slice(vectors.length, vectors.length + batchSize).map((c) => c.text);
       const got = await embedFn(batch, 'passage', model);
       if (got.length !== batch.length) throw new Error('embedder returned the wrong number of vectors');
       vectors.push(...got);
       sinceSave += got.length;
-      if (sinceSave >= saveEvery) { savePartial(); sinceSave = 0; }
+      if (sinceSave >= saveEvery) {
+        await storage.writePartial(ownerId, book.bookId, { model, chunkCount: book.chunks.length, sig, vectors });
+        sinceSave = 0;
+      }
     }
     book.chunks.forEach((c, i) => {
       c.embedding = vectors[i] ?? [];
     });
     book.embeddingModel = model;
     await storage.writeIndex(book);
-    try { fs.unlinkSync(partialPath); } catch { /* none */ }
+    await storage.deletePartial(ownerId, book.bookId);
     reindexed.push(book.bookId);
   }
   return { reindexed, skipped };

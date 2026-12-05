@@ -71,10 +71,15 @@ Losing it means never being able to update the installed app.
   `Uint8Array` instead of Node `Buffer`, and the txt path uses `TextDecoder`. The engine no longer
   imports a PDF or Word library itself, so a browser/phone adapter can supply the text.
 
+- Step 4 (done): the resumable-embeddings checkpoint (`.partial`) moved behind the storage seam
+  (`writePartial`/`readPartial`/`deletePartial` on `BookIndexStorage`, both adapters implement them,
+  the fs adapter keeps the same `<bookId>.json.partial` file). `reindexTenantEmbeddings` no longer
+  touches `node:fs`. The contract test caught a real gap: deleting a book left its progress behind.
+
 ## Next steps, in order
 
 1. Install the signed APK on the owner's phone and report what actually works there. (Done: it installs
    and the home screen renders; the library is empty until books are added.)
-2. Move the `.partial` embeddings side file in `reindexTenantEmbeddings` behind the index storage seam,
-   then wire an on-device adapter (IndexedDB) and check the engine end to end in the Android WebView.
+2. Write the IndexedDB adapter behind `BookIndexStorage`/`BookFileStorage` and check the engine end to end
+   in the Android WebView.
 3. Re-measure local AI on the real device; keep it "detection and recommendation" until measured.

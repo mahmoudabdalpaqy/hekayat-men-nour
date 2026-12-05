@@ -15,6 +15,15 @@ import { writeFileAtomicAsync } from './atomicFile.ts';
 import { getTenantPaths, isValidSafeTenantId } from './tenantRegistry.ts';
 import type { BookIndexFile } from './libraryStore.ts';
 
+/** Resumable progress while embedding one book: the vectors computed so far. Never read by search. */
+export interface EmbeddingPartial {
+  model: string;
+  chunkCount: number;
+  /** Text-length signature, so a book whose text changed does not resume from stale vectors. */
+  sig: string;
+  vectors: number[][];
+}
+
 export interface BookIndexStorage {
   /** Persist one tenant's book index atomically (fs adapter keeps the atomic-write guarantee). */
   writeIndex(book: BookIndexFile): Promise<void>;
@@ -25,6 +34,11 @@ export interface BookIndexStorage {
   /** Resolve true ownership across tenants (for 403 vs 404). Ownership checks only. */
   findIndex(bookId: string): Promise<BookIndexFile | null>;
   deleteIndex(ownerId: string, bookId: string): Promise<void>;
+  /** Save resumable embeddings progress for one book, so a kill or a restart resumes instead of starting over. */
+  writePartial(ownerId: string, bookId: string, partial: EmbeddingPartial): Promise<void>;
+  /** The saved progress for one book, or null when there is none (or it is unreadable). */
+  readPartial(ownerId: string, bookId: string): Promise<EmbeddingPartial | null>;
+  deletePartial(ownerId: string, bookId: string): Promise<void>;
 }
 
 /** Filesystem adapter: data/tenants/{ownerId}/indexes/{bookId}.json - exactly the layout the engine always used. */
@@ -93,6 +107,40 @@ export class FsBookIndexStorage implements BookIndexStorage {
     } catch {
       // already gone
     }
+    await this.deletePartial(ownerId, bookId); // a deleted book must not leave resumable progress behind
+  }
+
+  /** Same place the engine always used: `<bookId>.json.partial`, written atomically. */
+  private partialPath(ownerId: string, bookId: string): string | null {
+    if (!isValidSafeTenantId(ownerId) || !isValidSafeTenantId(bookId)) return null;
+    return path.join(getTenantPaths(this.dataDir, ownerId).indexes, `${bookId}.json.partial`);
+  }
+
+  async writePartial(ownerId: string, bookId: string, partial: EmbeddingPartial): Promise<void> {
+    const p = this.partialPath(ownerId, bookId);
+    if (!p) return;
+    await fs.mkdir(path.dirname(p), { recursive: true });
+    await writeFileAtomicAsync(p, JSON.stringify(partial));
+  }
+
+  async readPartial(ownerId: string, bookId: string): Promise<EmbeddingPartial | null> {
+    const p = this.partialPath(ownerId, bookId);
+    if (!p) return null;
+    try {
+      return JSON.parse(await fs.readFile(p, 'utf8')) as EmbeddingPartial;
+    } catch {
+      return null; // absent or corrupted: start from zero
+    }
+  }
+
+  async deletePartial(ownerId: string, bookId: string): Promise<void> {
+    const p = this.partialPath(ownerId, bookId);
+    if (!p) return;
+    try {
+      await fs.unlink(p);
+    } catch {
+      // already gone
+    }
   }
 }
 
@@ -116,6 +164,17 @@ export class InMemoryBookIndexStorage implements BookIndexStorage {
   }
   async deleteIndex(ownerId: string, bookId: string): Promise<void> {
     this.map.delete(this.key(ownerId, bookId));
+    this.partials.delete(this.key(ownerId, bookId));
+  }
+  private readonly partials = new Map<string, EmbeddingPartial>();
+  async writePartial(ownerId: string, bookId: string, partial: EmbeddingPartial): Promise<void> {
+    this.partials.set(this.key(ownerId, bookId), JSON.parse(JSON.stringify(partial)) as EmbeddingPartial);
+  }
+  async readPartial(ownerId: string, bookId: string): Promise<EmbeddingPartial | null> {
+    return this.partials.get(this.key(ownerId, bookId)) ?? null;
+  }
+  async deletePartial(ownerId: string, bookId: string): Promise<void> {
+    this.partials.delete(this.key(ownerId, bookId));
   }
 }
 
