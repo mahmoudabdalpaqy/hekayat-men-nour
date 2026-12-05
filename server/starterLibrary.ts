@@ -58,7 +58,7 @@ export async function ensureStarterLibrary(
     const txtPath = path.join(srcDir, `${entry.id}.txt`);
     if (!fs.existsSync(txtPath)) continue;
     const storage = getBookIndexStorage(dataDir);
-    const existingIdx = storage.readIndex(STARTER_OWNER_ID, entry.id);
+    const existingIdx = await storage.readIndex(STARTER_OWNER_ID, entry.id);
     if (existingIdx) {
       const version = existingIdx.indexVersion ?? 0;
       if (version >= INDEX_VERSION) {
@@ -83,12 +83,12 @@ export async function ensureStarterLibrary(
       sectionHeadings: readHeadings(srcDir, entry.id),
       dataDir,
     });
-    const idx = storage.readIndex(STARTER_OWNER_ID, entry.id);
+    const idx = await storage.readIndex(STARTER_OWNER_ID, entry.id);
     if (idx) {
       idx.licence = entry.licence;
       idx.sourceUrl = entry.source;
       idx.sourceName = entry.sourceName;
-      storage.writeIndex(idx);
+      await storage.writeIndex(idx);
     }
     indexed.push(entry.id);
   }
@@ -101,10 +101,24 @@ export async function embedStarterLibrary(dataDir = DATA_DIR) {
   return reindexTenantEmbeddings(STARTER_OWNER_ID, dataDir);
 }
 
-export function listStarterBooks(dataDir = DATA_DIR, srcDir = STARTER_SRC_DIR) {
-  return readStarterManifest(srcDir).map((e) => {
-    const idx = getBookIndex(e.id, STARTER_OWNER_ID, dataDir);
-    return {
+export interface StarterBookEntry {
+  bookId: string;
+  title: string;
+  author: string;
+  category: string;
+  edition: string;
+  totalPages: number;
+  ready: boolean;
+  sourceName: string;
+  sourceUrl: string;
+  licence: string;
+}
+
+export async function listStarterBooks(dataDir = DATA_DIR, srcDir = STARTER_SRC_DIR): Promise<StarterBookEntry[]> {
+  const books: StarterBookEntry[] = [];
+  for (const e of readStarterManifest(srcDir)) {
+    const idx = await getBookIndex(e.id, STARTER_OWNER_ID, dataDir);
+    books.push({
       bookId: e.id,
       title: e.title,
       author: e.author,
@@ -115,6 +129,7 @@ export function listStarterBooks(dataDir = DATA_DIR, srcDir = STARTER_SRC_DIR) {
       sourceName: e.sourceName,
       sourceUrl: e.source,
       licence: e.licence,
-    };
-  });
+    });
+  }
+  return books;
 }

@@ -19,12 +19,12 @@ test('starter library: every book has licence + source, indexes once, searchable
   assert.equal(first.indexed.length, manifest.length);
   const second = await ensureStarterLibrary(dir);
   assert.equal(second.indexed.length, 0);
-  assert.ok(listStarterBooks(dir).every((b) => b.ready && b.totalPages > 100));
+  assert.ok((await listStarterBooks(dir)).every((b) => b.ready && b.totalPages > 100));
 
   const hits = await hybridSearchLibrary({ query: 'غزوة بدر', ownerId: 'some_user', topK: 3, dataDir: dir });
   assert.ok(hits.length > 0);
   assert.equal(hits[0].ownerId, STARTER_OWNER_ID);
-  const page = getBookPageContent(manifest[0].id, 20, STARTER_OWNER_ID, dir);
+  const page = await getBookPageContent(manifest[0].id, 20, STARTER_OWNER_ID, dir);
   assert.ok(page && page.text.length > 20 && !page.text.startsWith("لا يوجد"));
   assert.ok(!/PageV\d/.test(page.text));
 });

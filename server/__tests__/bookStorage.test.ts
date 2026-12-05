@@ -51,24 +51,24 @@ const makeBook = (ownerId: string, bookId: string): BookIndexFile => ({
 /** Every adapter must satisfy the same contract: this is what lets one engine run on both targets. */
 const contract = (name: string, makeStorage: () => { storage: BookIndexStorage; cleanup: () => void }) => {
   describe(name, () => {
-    it('write/read/list/find/delete with tenant isolation and corrupted-entry tolerance', () => {
+    it('write/read/list/find/delete with tenant isolation and corrupted-entry tolerance', async () => {
       const { storage, cleanup } = makeStorage();
       try {
-        storage.writeIndex(makeBook('uid_a', 'book1'));
-        storage.writeIndex(makeBook('uid_b', 'book1')); // same id, another tenant: a different book
-        storage.writeIndex(makeBook('uid_a', 'book2'));
+        await storage.writeIndex(makeBook('uid_a', 'book1'));
+        await storage.writeIndex(makeBook('uid_b', 'book1')); // same id, another tenant: a different book
+        await storage.writeIndex(makeBook('uid_a', 'book2'));
 
-        assert.equal(storage.readIndex('uid_a', 'book1')?.bookTitle, 'كتاب book1');
-        assert.equal(storage.readIndex('uid_b', 'book1')?.ownerId, 'uid_b');
-        assert.equal(storage.readIndex('uid_c', 'book1'), null); // not this tenant's book
-        assert.equal(storage.listTenantIndexes('uid_a').length, 2);
-        assert.equal(storage.listTenantIndexes('uid_b').length, 1);
-        assert.equal(storage.findIndex('book1')?.bookId, 'book1'); // ownership resolution
-        assert.equal(storage.findIndex('nope'), null);
+        assert.equal((await storage.readIndex('uid_a', 'book1'))?.bookTitle, 'كتاب book1');
+        assert.equal((await storage.readIndex('uid_b', 'book1'))?.ownerId, 'uid_b');
+        assert.equal(await storage.readIndex('uid_c', 'book1'), null); // not this tenant's book
+        assert.equal((await storage.listTenantIndexes('uid_a')).length, 2);
+        assert.equal((await storage.listTenantIndexes('uid_b')).length, 1);
+        assert.equal((await storage.findIndex('book1'))?.bookId, 'book1'); // ownership resolution
+        assert.equal(await storage.findIndex('nope'), null);
 
-        storage.deleteIndex('uid_a', 'book1');
-        assert.equal(storage.readIndex('uid_a', 'book1'), null);
-        assert.equal(storage.readIndex('uid_b', 'book1')?.ownerId, 'uid_b'); // other tenant untouched
+        await storage.deleteIndex('uid_a', 'book1');
+        assert.equal(await storage.readIndex('uid_a', 'book1'), null);
+        assert.equal((await storage.readIndex('uid_b', 'book1'))?.ownerId, 'uid_b'); // other tenant untouched
       } finally {
         cleanup();
       }
@@ -85,31 +85,31 @@ contract('InMemoryBookIndexStorage', () => ({ storage: new InMemoryBookIndexStor
 describe('BookFileStorage adapters satisfy the same contract', () => {
   afterEach(() => setBookFileStorageOverride(null));
 
-  const fileContract = (make: () => BookFileStorage) => {
+  const fileContract = async (make: () => BookFileStorage) => {
     const s = make();
-    const name = s.put(TENANT, 'book_1.txt', Buffer.from('hello book'));
+    const name = await s.put(TENANT, 'book_1.txt', Buffer.from('hello book'));
     assert.equal(name, 'book_1.txt');
-    assert.equal(s.get(TENANT, 'book_1.txt')?.toString(), 'hello book');
-    assert.equal(s.get(TENANT, 'missing.txt'), null);
-    assert.equal(s.bytes(TENANT), 10);
-    s.put(TENANT, 'book_2.txt', Buffer.from('xy'));
-    assert.equal(s.bytes(TENANT), 12);
-    s.delete(TENANT, 'book_1.txt');
-    assert.equal(s.get(TENANT, 'book_1.txt'), null);
-    assert.equal(s.bytes(TENANT), 2);
+    assert.equal(Buffer.from((await s.get(TENANT, 'book_1.txt')) ?? []).toString(), 'hello book');
+    assert.equal(await s.get(TENANT, 'missing.txt'), null);
+    assert.equal(await s.bytes(TENANT), 10);
+    await s.put(TENANT, 'book_2.txt', Buffer.from('xy'));
+    assert.equal(await s.bytes(TENANT), 12);
+    await s.delete(TENANT, 'book_1.txt');
+    assert.equal(await s.get(TENANT, 'book_1.txt'), null);
+    assert.equal(await s.bytes(TENANT), 2);
     // tenant isolation + unsafe names rejected
-    assert.equal(s.get('owner-b', 'book_2.txt'), null);
-    assert.throws(() => s.put(TENANT, '../evil.txt', Buffer.from('x')));
+    assert.equal(await s.get('owner-b', 'book_2.txt'), null);
+    await assert.rejects(() => s.put(TENANT, '../evil.txt', Buffer.from('x')));
   };
 
-  it('in-memory adapter', () => {
-    fileContract(() => new InMemoryBookFileStorage());
+  it('in-memory adapter', async () => {
+    await fileContract(() => new InMemoryBookFileStorage());
   });
 
-  it('fs adapter over a real temp data dir (same layout the app always used)', () => {
+  it('fs adapter over a real temp data dir (same layout the app always used)', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bookfiles-'));
     try {
-      fileContract(() => getBookFileStorage(dir));
+      await fileContract(() => getBookFileStorage(dir));
       assert.ok(fs.existsSync(path.join(dir, 'tenants', TENANT, 'books', 'book_2.txt')));
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -120,26 +120,26 @@ describe('BookFileStorage adapters satisfy the same contract', () => {
 describe('the engine runs against any adapter (seam override)', () => {
   afterEach(() => setBookIndexStorageOverride(null));
 
-  it('getBookIndex / loadTenantIndexedBooks / deleteIndexedBook go through the swapped adapter', () => {
+  it('getBookIndex / loadTenantIndexedBooks / deleteIndexedBook go through the swapped adapter', async () => {
     const mem = new InMemoryBookIndexStorage();
-    mem.writeIndex(makeBook('uid_a', 'bookx'));
+    await mem.writeIndex(makeBook('uid_a', 'bookx'));
     setBookIndexStorageOverride(mem);
 
-    assert.equal(getBookIndex('bookx', 'uid_a')?.bookId, 'bookx');
-    assert.equal(getBookIndex('bookx')?.ownerId, 'uid_a'); // ownership resolution
-    assert.equal(loadTenantIndexedBooks('uid_a').length, 1);
-    assert.equal(loadTenantIndexedBooks('uid_b').length, 0);
+    assert.equal((await getBookIndex('bookx', 'uid_a'))?.bookId, 'bookx');
+    assert.equal((await getBookIndex('bookx'))?.ownerId, 'uid_a'); // ownership resolution
+    assert.equal((await loadTenantIndexedBooks('uid_a')).length, 1);
+    assert.equal((await loadTenantIndexedBooks('uid_b')).length, 0);
 
-    const removed = deleteIndexedBook('bookx', 'uid_a');
+    const removed = await deleteIndexedBook('bookx', 'uid_a');
     assert.equal(removed?.bookId, 'bookx');
-    assert.equal(getBookIndex('bookx'), null);
+    assert.equal(await getBookIndex('bookx'), null);
   });
 
-  it('fs layout is unchanged for the desktop build (adapter writes the same path the app always used)', () => {
+  it('fs layout is unchanged for the desktop build (adapter writes the same path the app always used)', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hk-store-fs-'));
     try {
       const s = new FsBookIndexStorage(dir);
-      s.writeIndex(makeBook('uid_a', 'booky'));
+      await s.writeIndex(makeBook('uid_a', 'booky'));
       assert.ok(fs.existsSync(path.join(dir, 'tenants', 'uid_a', 'indexes', 'booky.json')));
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });

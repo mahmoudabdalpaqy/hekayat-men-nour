@@ -3,59 +3,63 @@
  *
  * The engine (libraryStore) talks only to this interface for index persistence, so the same
  * indexing/search/reader code runs on the desktop fs build and, later, inside the Android app
- * against on-device storage. Sync on purpose for the fs era; the WebView adapter stage will do
- * the async conversion as its own tested step.
+ * against on-device storage. Every method is async: an on-device adapter (IndexedDB) cannot be
+ * synchronous, so the seam is async on both targets and the fs adapter awaits fs/promises.
  *
  * Raw book FILES (uploads) still live on the fs behind libraryStore - a separate seam lands
  * with the file-storage work. This seam covers index JSON only.
  */
-import fs from 'node:fs';
+import fs from 'node:fs/promises';
 import path from 'node:path';
-import { writeFileAtomic } from './atomicFile.ts';
+import { writeFileAtomicAsync } from './atomicFile.ts';
 import { getTenantPaths, isValidSafeTenantId } from './tenantRegistry.ts';
 import type { BookIndexFile } from './libraryStore.ts';
 
 export interface BookIndexStorage {
-  /** Persist one tenant's book index atomically (fs adapter keeps the writeFileAtomic guarantee). */
-  writeIndex(book: BookIndexFile): void;
+  /** Persist one tenant's book index atomically (fs adapter keeps the atomic-write guarantee). */
+  writeIndex(book: BookIndexFile): Promise<void>;
   /** One index strictly inside one tenant's space; null when absent or corrupted. */
-  readIndex(ownerId: string, bookId: string): BookIndexFile | null;
+  readIndex(ownerId: string, bookId: string): Promise<BookIndexFile | null>;
   /** All indexes of one tenant; corrupted entries skipped. */
-  listTenantIndexes(ownerId: string): BookIndexFile[];
+  listTenantIndexes(ownerId: string): Promise<BookIndexFile[]>;
   /** Resolve true ownership across tenants (for 403 vs 404). Ownership checks only. */
-  findIndex(bookId: string): BookIndexFile | null;
-  deleteIndex(ownerId: string, bookId: string): void;
+  findIndex(bookId: string): Promise<BookIndexFile | null>;
+  deleteIndex(ownerId: string, bookId: string): Promise<void>;
 }
 
 /** Filesystem adapter: data/tenants/{ownerId}/indexes/{bookId}.json - exactly the layout the engine always used. */
 export class FsBookIndexStorage implements BookIndexStorage {
   constructor(private readonly dataDir: string) {}
 
-  writeIndex(book: BookIndexFile): void {
+  async writeIndex(book: BookIndexFile): Promise<void> {
     const dirs = getTenantPaths(this.dataDir, book.ownerId);
-    fs.mkdirSync(dirs.indexes, { recursive: true });
-    writeFileAtomic(path.join(dirs.indexes, `${book.bookId}.json`), JSON.stringify(book));
+    await fs.mkdir(dirs.indexes, { recursive: true });
+    await writeFileAtomicAsync(path.join(dirs.indexes, `${book.bookId}.json`), JSON.stringify(book));
   }
 
-  readIndex(ownerId: string, bookId: string): BookIndexFile | null {
+  async readIndex(ownerId: string, bookId: string): Promise<BookIndexFile | null> {
     if (!isValidSafeTenantId(ownerId) || !isValidSafeTenantId(bookId)) return null;
     const p = path.join(getTenantPaths(this.dataDir, ownerId).indexes, `${bookId}.json`);
-    if (!fs.existsSync(p)) return null;
     try {
-      return JSON.parse(fs.readFileSync(p, 'utf8')) as BookIndexFile;
+      return JSON.parse(await fs.readFile(p, 'utf8')) as BookIndexFile;
     } catch {
-      return null;
+      return null; // absent or corrupted
     }
   }
 
-  listTenantIndexes(ownerId: string): BookIndexFile[] {
+  async listTenantIndexes(ownerId: string): Promise<BookIndexFile[]> {
     if (!isValidSafeTenantId(ownerId)) return [];
     const dirs = getTenantPaths(this.dataDir, ownerId);
-    if (!fs.existsSync(dirs.indexes)) return [];
+    let entries: string[];
+    try {
+      entries = await fs.readdir(dirs.indexes);
+    } catch {
+      return []; // no indexes folder yet
+    }
     const books: BookIndexFile[] = [];
-    for (const file of fs.readdirSync(dirs.indexes).filter((f) => f.endsWith('.json'))) {
+    for (const file of entries.filter((f) => f.endsWith('.json'))) {
       try {
-        const parsed = JSON.parse(fs.readFileSync(path.join(dirs.indexes, file), 'utf8')) as BookIndexFile;
+        const parsed = JSON.parse(await fs.readFile(path.join(dirs.indexes, file), 'utf8')) as BookIndexFile;
         if (parsed.ownerId === ownerId) books.push(parsed);
       } catch {
         // skip corrupted file
@@ -64,22 +68,31 @@ export class FsBookIndexStorage implements BookIndexStorage {
     return books;
   }
 
-  findIndex(bookId: string): BookIndexFile | null {
+  async findIndex(bookId: string): Promise<BookIndexFile | null> {
     if (!isValidSafeTenantId(bookId)) return null;
     const tenantsRoot = path.join(path.resolve(this.dataDir), 'tenants');
-    if (!fs.existsSync(tenantsRoot)) return null;
-    for (const entry of fs.readdirSync(tenantsRoot, { withFileTypes: true })) {
+    let entries: Array<{ name: string; isDirectory(): boolean }>;
+    try {
+      entries = await fs.readdir(tenantsRoot, { withFileTypes: true });
+    } catch {
+      return null;
+    }
+    for (const entry of entries) {
       if (!entry.isDirectory() || !isValidSafeTenantId(entry.name)) continue;
-      const found = this.readIndex(entry.name, bookId);
+      const found = await this.readIndex(entry.name, bookId);
       if (found) return found;
     }
     return null;
   }
 
-  deleteIndex(ownerId: string, bookId: string): void {
+  async deleteIndex(ownerId: string, bookId: string): Promise<void> {
     if (!isValidSafeTenantId(ownerId) || !isValidSafeTenantId(bookId)) return;
     const p = path.join(getTenantPaths(this.dataDir, ownerId).indexes, `${bookId}.json`);
-    if (fs.existsSync(p)) fs.unlinkSync(p);
+    try {
+      await fs.unlink(p);
+    } catch {
+      // already gone
+    }
   }
 }
 
@@ -89,32 +102,33 @@ export class InMemoryBookIndexStorage implements BookIndexStorage {
   private key(ownerId: string, bookId: string) {
     return `${ownerId}/${bookId}`;
   }
-  writeIndex(book: BookIndexFile): void {
+  async writeIndex(book: BookIndexFile): Promise<void> {
     this.map.set(this.key(book.ownerId, book.bookId), JSON.parse(JSON.stringify(book)) as BookIndexFile);
   }
-  readIndex(ownerId: string, bookId: string): BookIndexFile | null {
+  async readIndex(ownerId: string, bookId: string): Promise<BookIndexFile | null> {
     return this.map.get(this.key(ownerId, bookId)) ?? null;
   }
-  listTenantIndexes(ownerId: string): BookIndexFile[] {
+  async listTenantIndexes(ownerId: string): Promise<BookIndexFile[]> {
     return [...this.map.values()].filter((b) => b.ownerId === ownerId);
   }
-  findIndex(bookId: string): BookIndexFile | null {
+  async findIndex(bookId: string): Promise<BookIndexFile | null> {
     return [...this.map.values()].find((b) => b.bookId === bookId) ?? null;
   }
-  deleteIndex(ownerId: string, bookId: string): void {
+  async deleteIndex(ownerId: string, bookId: string): Promise<void> {
     this.map.delete(this.key(ownerId, bookId));
   }
 }
 
 /** Storage seam for raw book FILES (uploads). Server concerns (multer upload, media streaming,
- *  migration, registry accounting) stay fs-only by design; the shared engine needs put/get/delete/bytes. */
+ *  migration, registry accounting) stay fs-only by design; the shared engine needs put/get/delete/bytes.
+ *  Bytes are Uint8Array, not Node Buffer, so a browser adapter can implement this without Node types. */
 export interface BookFileStorage {
   /** Store bytes under a server-chosen safe name; returns the stored file name (never client-chosen). */
-  put(ownerId: string, fileName: string, bytes: Buffer): string;
-  get(ownerId: string, fileName: string): Buffer | null;
-  delete(ownerId: string, fileName: string): void;
+  put(ownerId: string, fileName: string, bytes: Uint8Array): Promise<string>;
+  get(ownerId: string, fileName: string): Promise<Uint8Array | null>;
+  delete(ownerId: string, fileName: string): Promise<void>;
   /** Total bytes of one tenant's stored book files (quota accounting). */
-  bytes(ownerId: string): number;
+  bytes(ownerId: string): Promise<number>;
 }
 
 const safeName = (n: string) => /^[A-Za-z0-9_.-]+$/.test(n) && !n.includes('..');
@@ -125,53 +139,68 @@ export class FsBookFileStorage implements BookFileStorage {
     if (!isValidSafeTenantId(ownerId)) return null;
     return getTenantPaths(this.dataDir, ownerId).books;
   }
-  put(ownerId: string, fileName: string, bytes: Buffer): string {
+  async put(ownerId: string, fileName: string, bytes: Uint8Array): Promise<string> {
     const dir = this.dir(ownerId);
     if (!dir || !safeName(fileName)) throw new Error('invalid owner or file name');
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, fileName), bytes);
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, fileName), bytes);
     return fileName;
   }
-  get(ownerId: string, fileName: string): Buffer | null {
+  async get(ownerId: string, fileName: string): Promise<Uint8Array | null> {
     const dir = this.dir(ownerId);
     if (!dir || !safeName(fileName)) return null;
-    const p = path.join(dir, fileName);
-    return fs.existsSync(p) ? fs.readFileSync(p) : null;
+    try {
+      const buf = await fs.readFile(path.join(dir, fileName));
+      return new Uint8Array(buf);
+    } catch {
+      return null;
+    }
   }
-  delete(ownerId: string, fileName: string): void {
+  async delete(ownerId: string, fileName: string): Promise<void> {
     const dir = this.dir(ownerId);
     if (!dir || !safeName(fileName)) return;
-    const p = path.join(dir, fileName);
-    if (fs.existsSync(p)) fs.unlinkSync(p);
+    try {
+      await fs.unlink(path.join(dir, fileName));
+    } catch {
+      // already gone
+    }
   }
-  bytes(ownerId: string): number {
+  async bytes(ownerId: string): Promise<number> {
     const dir = this.dir(ownerId);
-    if (!dir || !fs.existsSync(dir)) return 0;
-    return fs.readdirSync(dir).reduce((acc, f) => {
+    if (!dir) return 0;
+    let entries: string[];
+    try {
+      entries = await fs.readdir(dir);
+    } catch {
+      return 0;
+    }
+    let total = 0;
+    for (const f of entries) {
       try {
-        const st = fs.statSync(path.join(dir, f));
-        return acc + (st.isFile() ? st.size : 0);
+        const st = await fs.stat(path.join(dir, f));
+        if (st.isFile()) total += st.size;
       } catch {
-        return acc;
+        // vanished between readdir and stat
       }
-    }, 0);
+    }
+    return total;
   }
 }
 
 export class InMemoryBookFileStorage implements BookFileStorage {
-  private readonly map = new Map<string, Buffer>();
-  put(ownerId: string, fileName: string, bytes: Buffer): string {
+  private readonly map = new Map<string, Uint8Array>();
+  async put(ownerId: string, fileName: string, bytes: Uint8Array): Promise<string> {
     if (!safeName(fileName)) throw new Error('invalid file name');
-    this.map.set(`${ownerId}/${fileName}`, Buffer.from(bytes));
+    this.map.set(`${ownerId}/${fileName}`, Uint8Array.from(bytes));
     return fileName;
   }
-  get(ownerId: string, fileName: string): Buffer | null {
+  async get(ownerId: string, fileName: string): Promise<Uint8Array | null> {
     return this.map.get(`${ownerId}/${fileName}`) ?? null;
   }
-  delete(ownerId: string, fileName: string): void {
+  async delete(ownerId: string, fileName: string): Promise<void> {
     this.map.delete(`${ownerId}/${fileName}`);
   }
-  bytes(ownerId: string): number {
+  async bytes(ownerId: string): Promise<number> {
     let n = 0;
     for (const [k, v] of this.map) if (k.startsWith(`${ownerId}/`)) n += v.length;
     return n;

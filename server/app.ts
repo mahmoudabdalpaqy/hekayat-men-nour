@@ -469,10 +469,10 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   });
 
   // Storage stats (ALWAYS scoped strictly to authenticated caller's own workspace — even for admin!)
-  app.get('/api/storage/stats', security.requireAuth(), (req, res) => {
+  app.get('/api/storage/stats', security.requireAuth(), async (req, res) => {
     const auth = req.auth!;
     registry.reconcileTenantUsage(auth.uid);
-    res.json(getStorageStats(auth.uid, dataDir));
+    res.json(await getStorageStats(auth.uid, dataDir));
   });
 
   // Issue short-lived HMAC-signed bound ticket for protected media streaming
@@ -592,7 +592,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
           return;
         }
 
-        const existingBook = getBookIndex(bookId, undefined, dataDir);
+        const existingBook = await getBookIndex(bookId, undefined, dataDir);
         if (existingBook && existingBook.ownerId !== auth.uid) {
           cleanupUploadedFile();
           res.status(403).json({ error: 'لا يمكنك الكتابة فوق كتاب مملوك لعميل آخر.' });
@@ -717,7 +717,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   );
 
   // Delete indexed book artifacts (strictly owner only inside their own tenant dir)
-  app.delete('/api/library/book/:bookId', security.requireAuth(), (req, res) => {
+  app.delete('/api/library/book/:bookId', security.requireAuth(), async (req, res) => {
     try {
       const auth = req.auth!;
       const { bookId } = req.params;
@@ -726,7 +726,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
         return;
       }
 
-      const existing = getBookIndex(bookId, undefined, dataDir);
+      const existing = await getBookIndex(bookId, undefined, dataDir);
       if (!existing) {
         res.status(404).json({ error: 'الكتاب غير موجود في الفهرس.' });
         return;
@@ -736,7 +736,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
         return;
       }
 
-      const deleted = deleteIndexedBook(bookId, auth.uid, dataDir);
+      const deleted = await deleteIndexedBook(bookId, auth.uid, dataDir);
       if (deleted?.fileUrl) {
         registry.deleteMediaAsset('books', path.basename(deleted.fileUrl.split('?')[0]));
       }
@@ -748,7 +748,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   });
 
   // Get exact page content for original source viewer (owner or audited admin support)
-  app.get('/api/library/book/:bookId/page/:pageNum', security.requireAuth(), (req, res) => {
+  app.get('/api/library/book/:bookId/page/:pageNum', security.requireAuth(), async (req, res) => {
     const auth = req.auth!;
     const { bookId, pageNum } = req.params;
     if (!isValidSafeId(bookId)) {
@@ -757,7 +757,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
     }
 
     const parsedPage = Math.max(1, parseInt(pageNum, 10) || 1);
-    const content = getBookPageContent(bookId, parsedPage, undefined, dataDir);
+    const content = await getBookPageContent(bookId, parsedPage, undefined, dataDir);
     if (!content) {
       res.status(404).json({ error: 'لم يتم العثور على الصفحة المطلوبة في الفهرس.' });
       return;
@@ -793,14 +793,14 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
 
   // Chapter index of one book (mandate 9.2): the detected sections in page order, first page of each.
   // Owner or starter books only - the same rule as reading a page.
-  app.get('/api/library/book/:bookId/sections', security.requireAuth(), (req, res) => {
+  app.get('/api/library/book/:bookId/sections', security.requireAuth(), async (req, res) => {
     const auth = req.auth!;
     const { bookId } = req.params;
     if (!isValidSafeId(bookId)) {
       res.status(400).json({ error: 'معرّف الكتاب غير صالح.' });
       return;
     }
-    const book = getBookIndex(bookId, undefined, dataDir);
+    const book = await getBookIndex(bookId, undefined, dataDir);
     if (!book) {
       res.status(404).json({ error: 'الكتاب غير موجود في الفهرس.' });
       return;
@@ -827,25 +827,25 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
     res.status(500).json({ error: 'تعذّر حفظ بيانات القراءة.', code: 'READER_FAILED' });
   };
   /** The caller may only attach reading data to a book they can read: their own or a starter book. */
-  const readableBook = (uid: string, bookId: unknown) => {
+  const readableBook = async (uid: string, bookId: unknown) => {
     if (typeof bookId !== 'string' || !isValidSafeId(bookId)) throw new ReaderError('bookId is not valid.', 'BAD_INPUT');
-    const b = getBookIndex(bookId, undefined, dataDir);
+    const b = await getBookIndex(bookId, undefined, dataDir);
     if (!b || (b.ownerId !== uid && b.ownerId !== STARTER_OWNER_ID)) throw new ReaderError('Book not found.', 'NOT_FOUND');
     return b;
   };
   const rd = (req: express.Request) => (req.body ?? {}) as Record<string, unknown>;
   app.get('/api/reader/state', security.requireAuth(), (req, res) => { try { res.json(reader.get(req.auth!.uid)); } catch (e) { readerFail(res, e); } });
   app.put('/api/reader/progress', security.requireAuth(), async (req, res) => {
-    try { const b = readableBook(req.auth!.uid, rd(req).bookId); res.json(await reader.setProgress(req.auth!.uid, b.bookId, rd(req).page)); } catch (e) { readerFail(res, e); }
+    try { const b = await readableBook(req.auth!.uid, rd(req).bookId); res.json(await reader.setProgress(req.auth!.uid, b.bookId, rd(req).page)); } catch (e) { readerFail(res, e); }
   });
   app.post('/api/reader/bookmarks', security.requireAuth(), async (req, res) => {
-    try { const b = readableBook(req.auth!.uid, rd(req).bookId); res.status(201).json(await reader.addBookmark(req.auth!.uid, b.bookId, rd(req).page, rd(req).label)); } catch (e) { readerFail(res, e); }
+    try { const b = await readableBook(req.auth!.uid, rd(req).bookId); res.status(201).json(await reader.addBookmark(req.auth!.uid, b.bookId, rd(req).page, rd(req).label)); } catch (e) { readerFail(res, e); }
   });
   app.delete('/api/reader/bookmarks/:id', security.requireAuth(), async (req, res) => {
     try { await reader.removeBookmark(req.auth!.uid, String(req.params.id)); res.status(204).end(); } catch (e) { readerFail(res, e); }
   });
   app.post('/api/reader/notes', security.requireAuth(), async (req, res) => {
-    try { const b = readableBook(req.auth!.uid, rd(req).bookId); res.status(201).json(await reader.addNote(req.auth!.uid, b.bookId, rd(req).page, rd(req).quote, rd(req).text)); } catch (e) { readerFail(res, e); }
+    try { const b = await readableBook(req.auth!.uid, rd(req).bookId); res.status(201).json(await reader.addNote(req.auth!.uid, b.bookId, rd(req).page, rd(req).quote, rd(req).text)); } catch (e) { readerFail(res, e); }
   });
   app.patch('/api/reader/notes/:id', security.requireAuth(), async (req, res) => {
     try { res.json(await reader.editNote(req.auth!.uid, String(req.params.id), rd(req).text)); } catch (e) { readerFail(res, e); }
@@ -860,13 +860,13 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
     try { await reader.removeFolder(req.auth!.uid, String(req.params.id)); res.status(204).end(); } catch (e) { readerFail(res, e); }
   });
   app.put('/api/reader/book-folder', security.requireAuth(), async (req, res) => {
-    try { const b = readableBook(req.auth!.uid, rd(req).bookId); await reader.setBookFolder(req.auth!.uid, b.bookId, rd(req).folderId ?? null); res.json({ ok: true }); } catch (e) { readerFail(res, e); }
+    try { const b = await readableBook(req.auth!.uid, rd(req).bookId); await reader.setBookFolder(req.auth!.uid, b.bookId, rd(req).folderId ?? null); res.json({ ok: true }); } catch (e) { readerFail(res, e); }
   });
   /** Export one book: its details, the extracted text page by page, and this user's own bookmarks and notes for it. JSON, or plain text with ?format=txt. */
-  app.get('/api/library/book/:bookId/export', security.requireAuth(), (req, res) => {
+  app.get('/api/library/book/:bookId/export', security.requireAuth(), async (req, res) => {
     try {
       const uid = req.auth!.uid;
-      const b = readableBook(uid, req.params.bookId);
+      const b = await readableBook(uid, req.params.bookId);
       const byPage = new Map<number, string[]>();
       for (const c of b.chunks) { const a = byPage.get(c.pdfPageNumber) ?? []; a.push(c.text); byPage.set(c.pdfPageNumber, a); }
       const pages = [...byPage.entries()].sort((x, y) => x[0] - y[0]).map(([page, t]) => ({ page, text: t.join('\n\n') }));
@@ -954,7 +954,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
         res.status(400).json({ error: 'معرّف الكتاب غير صالح.' });
         return;
       }
-      const book = getBookIndex(bookId, auth.uid, dataDir) ?? getBookIndex(bookId, STARTER_OWNER_ID, dataDir);
+      const book = await getBookIndex(bookId, auth.uid, dataDir) ?? await getBookIndex(bookId, STARTER_OWNER_ID, dataDir);
       if (!book || (book.ownerId !== auth.uid && book.ownerId !== STARTER_OWNER_ID)) {
         res.status(404).json({ error: 'الكتاب غير موجود في مكتبتك.' });
         return;
@@ -1028,8 +1028,8 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   });
 
   // Starter library (open classic texts) with per-book licence + attribution
-  app.get('/api/library/starter', security.requireAuth(), (_req, res) => {
-    res.json({ books: listStarterBooks(dataDir) });
+  app.get('/api/library/starter', security.requireAuth(), async (_req, res) => {
+    res.json({ books: await listStarterBooks(dataDir) });
   });
 
   // Hybrid RAG search across strictly caller's own tenant directory
@@ -1048,7 +1048,8 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
       // Strictly use verified uid; ignores any spoofed ownerId and reads ONLY data/tenants/{uid}/indexes
       const scopedOwnerId = auth.uid;
       const indexedCount =
-        loadTenantIndexedBooks(scopedOwnerId, dataDir).length + loadTenantIndexedBooks(STARTER_OWNER_ID, dataDir).length;
+        (await loadTenantIndexedBooks(scopedOwnerId, dataDir)).length +
+        (await loadTenantIndexedBooks(STARTER_OWNER_ID, dataDir)).length;
       if (indexedCount === 0) {
         res.json({
           results: [],
@@ -1797,7 +1798,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   app.get('/api/admin/ai-status', security.requireAuth(), security.requireRole('admin'), (_req, res) => { res.json(aiStatus()); });
   // Services status for the admin dashboard (mandate 16): honest facts, display only; nothing here changes config.
   let ffmpegCache: { at: number; available: boolean } | null = null;
-  app.get('/api/admin/services', security.requireAuth(), security.requireRole('admin'), (_req, res) => {
+  app.get('/api/admin/services', security.requireAuth(), security.requireRole('admin'), async (_req, res) => {
     let dataDirWritable = false;
     try { fs.writeFileSync(path.join(dataDir, '.probe'), 'ok'); fs.rmSync(path.join(dataDir, '.probe'), { force: true }); dataDirWritable = true; } catch { dataDirWritable = false; }
     if (!ffmpegCache || Date.now() - ffmpegCache.at > 60_000) {
@@ -1806,7 +1807,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
       ffmpegCache = { at: Date.now(), available };
     }
     let starterReady = 0, starterTotal = 0;
-    try { const books = listStarterBooks(dataDir); starterTotal = books.length; starterReady = books.filter((b) => b.ready).length; } catch { /* counts stay 0 */ }
+    try { const books = await listStarterBooks(dataDir); starterTotal = books.length; starterReady = books.filter((b) => b.ready).length; } catch { /* counts stay 0 */ }
     res.json({
       server: { uptimeSec: Math.round(process.uptime()), node: process.version, platform: process.platform, memoryRssMB: Math.round(process.memoryUsage().rss / 1024 / 1024) },
       dataDir: { writable: dataDirWritable, freeBytes: freeDiskBytes(dataDir) },
@@ -1970,7 +1971,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
     '/api/admin/tenants/:uid/overview',
     security.requireAuth(),
     security.requireRole('admin'),
-    (req, res) => {
+    async (req, res) => {
       const auth = req.auth!;
       const { uid } = req.params;
       if (!isValidSafeId(uid)) {
@@ -1993,7 +1994,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
         details: `Admin inspected workspace overview for tenant ${uid}`,
       });
 
-      const books = loadTenantIndexedBooks(uid, dataDir).map((b) => ({
+      const books = (await loadTenantIndexedBooks(uid, dataDir)).map((b) => ({
         bookId: b.bookId,
         title: b.bookTitle,
         author: b.author,

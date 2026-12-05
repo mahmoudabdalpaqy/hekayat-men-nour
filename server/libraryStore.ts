@@ -373,7 +373,7 @@ export async function indexUploadedBook(params: {
     embeddingModel: embeddings.some((e) => e.length > 0) ? GEMINI_EMBEDDING_MODEL_ID : undefined,
   };
 
-  getBookIndexStorage(baseDir).writeIndex(indexData);
+  await getBookIndexStorage(baseDir).writeIndex(indexData);
 
   return {
     totalPages,
@@ -418,7 +418,7 @@ export function lexicalArabicScore(normalizedQuery: string, normalizedDoc: strin
  * Strictly loads ONLY books indexed inside `data/tenants/{ownerId}/indexes`.
  * Physically isolates one tenant's RAG search corpus from every other tenant.
  */
-export function loadTenantIndexedBooks(ownerId: string, dataDir = DATA_DIR): BookIndexFile[] {
+export async function loadTenantIndexedBooks(ownerId: string, dataDir = DATA_DIR): Promise<BookIndexFile[]> {
   return getBookIndexStorage(dataDir).listTenantIndexes(ownerId);
 }
 
@@ -426,24 +426,24 @@ export function loadTenantIndexedBooks(ownerId: string, dataDir = DATA_DIR): Boo
  * Looks up a book index strictly inside a given tenant's folder when ownerId is known,
  * or scans tenant index folders ONLY to resolve true ownership for 403 vs 404 checks.
  */
-export function getBookIndex(bookId: string, ownerId?: string, dataDir = DATA_DIR): BookIndexFile | null {
+export async function getBookIndex(bookId: string, ownerId?: string, dataDir = DATA_DIR): Promise<BookIndexFile | null> {
   if (!isValidSafeTenantId(bookId)) return null;
   const storage = getBookIndexStorage(dataDir);
   if (ownerId) {
     if (!isValidSafeTenantId(ownerId)) return null;
-    return storage.readIndex(ownerId, bookId);
+    return await storage.readIndex(ownerId, bookId);
   }
-  return storage.findIndex(bookId);
+  return await storage.findIndex(bookId);
 }
 
-export function deleteIndexedBook(bookId: string, ownerId?: string, dataDir = DATA_DIR): BookIndexFile | null {
-  const existing = getBookIndex(bookId, ownerId, dataDir);
+export async function deleteIndexedBook(bookId: string, ownerId?: string, dataDir = DATA_DIR): Promise<BookIndexFile | null> {
+  const existing = await getBookIndex(bookId, ownerId, dataDir);
   if (!existing) return null;
 
-  getBookIndexStorage(dataDir).deleteIndex(existing.ownerId, existing.bookId);
+  await getBookIndexStorage(dataDir).deleteIndex(existing.ownerId, existing.bookId);
   if (existing.fileUrl) {
     const rawName = path.basename(existing.fileUrl.split('?')[0]);
-    getBookFileStorage(dataDir).delete(existing.ownerId, rawName);
+    await getBookFileStorage(dataDir).delete(existing.ownerId, rawName);
   }
   return existing;
 }
@@ -456,8 +456,8 @@ export async function hybridSearchLibrary(params: {
   dataDir?: string;
 }): Promise<Array<BookChunk & { score: number; matchedHeading?: string | null }>> {
   const books = [
-    ...loadTenantIndexedBooks(params.ownerId, params.dataDir),
-    ...(params.ownerId === STARTER_OWNER_ID ? [] : loadTenantIndexedBooks(STARTER_OWNER_ID, params.dataDir)),
+    ...(await loadTenantIndexedBooks(params.ownerId, params.dataDir)),
+    ...(params.ownerId === STARTER_OWNER_ID ? [] : await loadTenantIndexedBooks(STARTER_OWNER_ID, params.dataDir)),
   ].filter(
     (b) => !params.category || params.category === 'الكل' || b.category === params.category
   );
@@ -495,12 +495,12 @@ export async function hybridSearchLibrary(params: {
     .slice(0, params.topK ?? 8);
 }
 
-export function getBookPageContent(
+export async function getBookPageContent(
   bookId: string,
   pageNum: number,
   ownerId?: string,
   dataDir = DATA_DIR
-): {
+): Promise<{
   ownerId: string;
   bookTitle: string;
   author: string;
@@ -511,8 +511,8 @@ export function getBookPageContent(
   pdfPageNumber: number;
   printedPageNumber: string | null;
   text: string;
-} | null {
-  const book = getBookIndex(bookId, ownerId, dataDir);
+} | null> {
+  const book = await getBookIndex(bookId, ownerId, dataDir);
   if (!book) return null;
   const pageChunks = book.chunks.filter((c) => c.pdfPageNumber === pageNum);
   const text = pageChunks.map((c) => c.text).join('\n\n') || 'لا يوجد نص مستخرج لهذه الصفحة.';
@@ -530,10 +530,10 @@ export function getBookPageContent(
   };
 }
 
-export function getStorageStats(
+export async function getStorageStats(
   ownerId: string,
   dataDir = DATA_DIR
-): {
+): Promise<{
   booksBytes: number;
   audioBytes: number;
   videosBytes: number;
@@ -543,7 +543,7 @@ export function getStorageStats(
   totalBytes: number;
   indexedBooksCount: number;
   indexedChunksCount: number;
-} {
+}> {
   const dirSize = (dir: string): number => {
     if (!fs.existsSync(dir)) return 0;
     return fs.readdirSync(dir).reduce((acc, f) => {
@@ -554,8 +554,8 @@ export function getStorageStats(
   };
 
   const tenantPaths = ensureTenantDirectories(dataDir, ownerId);
-  const books = loadTenantIndexedBooks(ownerId, dataDir);
-  const booksBytes = getBookFileStorage(dataDir).bytes(ownerId);
+  const books = await loadTenantIndexedBooks(ownerId, dataDir);
+  const booksBytes = await getBookFileStorage(dataDir).bytes(ownerId);
   const audioBytes = dirSize(tenantPaths.audio);
   const videosBytes = dirSize(tenantPaths.videos);
   const imagesBytes = dirSize(tenantPaths.images);
@@ -591,7 +591,7 @@ export async function reindexTenantEmbeddings(
   if (!isValidSafeTenantId(ownerId)) return { reindexed, skipped };
   const storage = getBookIndexStorage(dataDir);
   const tenantPaths = getTenantPaths(dataDir, ownerId);
-  for (const book of storage.listTenantIndexes(ownerId)) {
+  for (const book of await storage.listTenantIndexes(ownerId)) {
     // Crash-resume checkpoint, an fs-only side file next to the fs adapter's index file (never read by search).
     const full = path.join(tenantPaths.indexes, `${book.bookId}.json`);
     if (book.embeddingModel === model && book.chunks.every((c) => c.embedding.length > 0)) {
@@ -622,7 +622,7 @@ export async function reindexTenantEmbeddings(
       c.embedding = vectors[i] ?? [];
     });
     book.embeddingModel = model;
-    storage.writeIndex(book);
+    await storage.writeIndex(book);
     try { fs.unlinkSync(partialPath); } catch { /* none */ }
     reindexed.push(book.bookId);
   }
