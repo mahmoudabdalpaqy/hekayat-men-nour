@@ -5,6 +5,7 @@ import {
   Download,
   Film,
   Loader2,
+  FileText,
   Mic,
   Pause,
   Play,
@@ -109,6 +110,8 @@ export function VideoStudioView({
   const [generatingScenes, setGeneratingScenes] = useState(false);
   const [generatingAudioIdx, setGeneratingAudioIdx] = useState<number | 'all' | null>(null);
   const [exportingMp4, setExportingMp4] = useState(false);
+  const [srtBusy, setSrtBusy] = useState(false);
+  const [srtMsg, setSrtMsg] = useState<string | null>(null);
   const [exportedUrl, setExportedUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -282,6 +285,37 @@ export function VideoStudioView({
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
   }, [isPlaying, activeSceneIdx, scenes, voiceSpeed]);
+
+  // Subtitle file for the current scenes: the scenes' own words, timed per scene. Free and local.
+  const downloadSrt = async () => {
+    if (scenes.length === 0) return;
+    setSrtBusy(true);
+    setSrtMsg(null);
+    try {
+      const res = await authFetch('/api/studio/srt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fileName: selectedStory?.title || 'subtitles',
+          scenes: scenes.map((s) => ({ text: s.narrationText, durationSec: s.durationSec })),
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string; srt?: string; fileName?: string; segments?: number };
+      if (!res.ok || typeof data.srt !== 'string') throw new Error(data.error || t('vs_err_srt'));
+      const blob = new Blob([data.srt], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = data.fileName || 'subtitles.srt';
+      a.click();
+      URL.revokeObjectURL(url);
+      setSrtMsg(t('vs_srt_done', { n: data.segments ?? 0 }));
+    } catch (err) {
+      setSrtMsg(err instanceof Error ? err.message : t('vs_err_srt'));
+    } finally {
+      setSrtBusy(false);
+    }
+  };
 
   const handleGenerateScenes = async () => {
     if (!user || !selectedStory) {
@@ -983,7 +1017,21 @@ export function VideoStudioView({
                 {exportingMp4 ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Film className="w-3.5 h-3.5" />}
                 <span>{!isOnline ? t('needs_connection') : exportingMp4 ? t('vs_exporting') : t('vs_export')}</span>
               </button>
+
+              <button
+                type="button"
+                data-testid="vs-download-srt"
+                disabled={srtBusy || scenes.length === 0}
+                onClick={() => void downloadSrt()}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg border border-[#E4E6E1] dark:border-[#243530] text-xs font-medium hover:bg-[#F3F4F1] dark:hover:bg-[#1E2E29] disabled:opacity-50 cursor-pointer"
+              >
+                {srtBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
+                <span>{t('vs_download_srt')}</span>
+              </button>
             </div>
+            {srtMsg && (
+              <p data-testid="vs-srt-msg" className="mt-2 text-xs opacity-80">{srtMsg}</p>
+            )}
           </div>
 
           <div className="bg-[#14201B] rounded-xl p-3 flex items-center justify-center overflow-hidden">

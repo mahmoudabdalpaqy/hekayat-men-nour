@@ -90,3 +90,46 @@ export function resolveFontsDir(): string | null {
   }
   return null;
 }
+
+/** SRT clock: `HH:MM:SS,mmm` (the format every player and YouTube expects). */
+export function srtTime(sec: number): string {
+  const total = Math.max(0, sec);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = Math.floor(total % 60);
+  const ms = Math.round((total - Math.floor(total)) * 1000);
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
+}
+
+export interface SrtResult {
+  srt: string;
+  segments: CaptionSegment[];
+  totalSec: number;
+}
+
+/**
+ * A subtitle file for a whole video, built from the scenes themselves: each scene's text is split into readable
+ * phrases and timed across that scene, and the scenes follow each other on one timeline. No speech recognition,
+ * no model, no cost, and the words are exactly the words on screen.
+ */
+export function srtFromScenes(scenes: Array<{ text: string; durationSec: number }>, maxChars = 42): SrtResult {
+  const segments: CaptionSegment[] = [];
+  let cursor = 0;
+  for (const scene of scenes) {
+    const duration = Math.max(1, Number(scene.durationSec) || 1);
+    const phrases = splitCaptionPhrases(scene.text, maxChars);
+    for (const seg of timeCaptionPhrases(phrases, duration)) {
+      segments.push({ start: cursor + seg.start, end: cursor + seg.end, text: seg.text });
+    }
+    cursor += duration;
+  }
+  const lines: string[] = [];
+  segments.forEach((seg, i) => {
+    lines.push(String(i + 1), `${srtTime(seg.start)} --> ${srtTime(seg.end)}`, seg.text, '');
+  });
+  return { srt: lines.join('\n'), segments, totalSec: cursor };
+}
+
+export function writeSrtFile(filePath: string, result: SrtResult): void {
+  fs.writeFileSync(filePath, result.srt, 'utf8');
+}

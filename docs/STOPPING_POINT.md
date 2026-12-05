@@ -416,3 +416,20 @@ attaches the exe to a release tag named after the version (`win-6.3.0`), with th
 `--prerelease` set, using the runner's own token (`contents: write`). Re-running the workflow replaces the asset
 instead of piling up copies (`gh release upload --clobber`). Not yet exercised on the runner: the next push
 triggers it, and the run log must show the release URL before this counts as done.
+
+## 2026-12-05 16:30 — the whole video chain from a book, and a subtitle file (item 24, video)
+
+Two gaps closed since 16:20.
+
+- Book to MP4: `videoExportFromBook.test.ts` walks the chain end to end — book sentences → cited scenes
+  (`scenesFromSummaryLines`) → `exportScenesToMp4` with burned captions → the file is read back with ffprobe
+  (3 scenes, ~9s, 320x180, video stream present). Nothing in that path uses a model.
+- Subtitles: `srtFromScenes` in `server/captions.ts` builds a standard `.srt` from the scenes' own words, split
+  into readable cues and timed across each scene, one continuous timeline, no speech recognition and no cost.
+  `POST /api/studio/srt` returns the file body and name (400 on empty input, 200 scenes max). The studio has a
+  «تنزيل الترجمة (srt)» button (`vs-download-srt`).
+
+Proven: 7 new tests (`videoExportFromBook` 1 with real ffmpeg/ffprobe, `srt` 6 = 4 pure + 2 route).
+NOT yet seen: the srt button itself in a real browser (server side is proven by the route test).
+
+Gates: tsc clean, eslint clean, 384/384 tests, build:standalone ok.

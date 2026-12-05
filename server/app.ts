@@ -47,6 +47,7 @@ import {
 } from './libraryStore.ts';
 import { summariseExtractive, summaryLevel } from './extractiveSummary.ts';
 import { scenesFromSummaryLines } from './videoScenesFromSource.ts';
+import { srtFromScenes } from './captions.ts';
 import { applyOrder, reorderWithLocalModel } from './localSummary.ts';
 import { migrateLegacyDataToTenants } from './migration.ts';
 import { DraftError, DraftStore } from './draftStore.ts';
@@ -1110,6 +1111,47 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
     } catch (err) {
       console.error('Video scenes from book error:', err);
       res.status(500).json({ error: publicMessage(err, 'تعذر بناء مشاهد الفيديو من الكتاب.') });
+    }
+  });
+
+  // Subtitle file (.srt) for a set of scenes: the words are the scenes' own words, timed across each scene.
+  // Free and local, so a video can be published with proper subtitles without any service.
+  app.post('/api/studio/srt', security.requireAuth(), async (req, res) => {
+    try {
+      const auth = req.auth!;
+      const body = (req.body ?? {}) as { scenes?: unknown; fileName?: unknown };
+      if (!Array.isArray(body.scenes) || body.scenes.length === 0) {
+        res.status(400).json({ error: 'مشاهد الفيديو مطلوبة لبناء ملف الترجمة.' });
+        return;
+      }
+      if (body.scenes.length > 200) {
+        res.status(400).json({ error: 'عدد المشاهد أكبر من الحد المسموح لملف ترجمة واحد.' });
+        return;
+      }
+      const scenes = body.scenes.map((raw) => {
+        const s = (raw ?? {}) as { text?: unknown; durationSec?: unknown };
+        const text = typeof s.text === 'string' ? s.text.slice(0, 2000) : '';
+        const durationSec = typeof s.durationSec === 'number' && Number.isFinite(s.durationSec) ? s.durationSec : 5;
+        return { text, durationSec };
+      });
+      if (!scenes.some((s) => s.text.trim())) {
+        res.status(400).json({ error: 'لا يوجد نص في المشاهد لبناء الترجمة.' });
+        return;
+      }
+      const result = srtFromScenes(scenes);
+      const requested = typeof body.fileName === 'string' ? body.fileName.replace(/[^\w.-]+/g, '_').slice(0, 60) : '';
+      registry.touchActivity(auth.uid);
+      res.json({
+        srt: result.srt,
+        fileName: `${requested || 'subtitles'}.srt`,
+        segments: result.segments.length,
+        totalSec: result.totalSec,
+        aiGenerated: false,
+        usage: { tokensUsed: 0, estimatedCostUsd: 0 },
+      });
+    } catch (err) {
+      console.error('SRT build error:', err);
+      res.status(500).json({ error: publicMessage(err, 'تعذر بناء ملف الترجمة.') });
     }
   });
 
