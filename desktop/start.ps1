@@ -47,47 +47,89 @@ if (-not (Test-Path $node)) {
   Remove-Item $zip -Force
 }
 
-# 2) Portable ffmpeg (video export and audio-file checks). Optional: the app runs without it.
+# 2) Portable ffmpeg + ffprobe (video export and audio-file checks). Optional: the app runs without them.
+#    Every download is pinned to a versioned URL and a SHA-256; a file that does not match is deleted, never used.
+#    Keep these pins in sync with start.sh (scripts/check-provision-pins.mjs checks that they match).
+$FfTag = 'b6.1.1'
+$FfBase = "https://github.com/eugeneware/ffmpeg-static/releases/download/$FfTag"
+$FfSha = @{
+  'ffmpeg-win32-x64.gz'  = '8883a3dffbd0a16cf4ef95206ea05283f78908dbfb118f73c83f4951dcc06d77'
+  'ffprobe-win32-x64.gz' = 'f309e6223ad89d2fe54bccd420a7709b66fd27540674e92309578ed491a43c8d'
+}
+
+# Expand-Gzip <gz> <out>: plain .NET, so it works without any extra tool on the machine.
+function Expand-Gzip($gz, $out) {
+  $in = [IO.File]::OpenRead($gz)
+  try {
+    $gs = New-Object IO.Compression.GzipStream($in, [IO.Compression.CompressionMode]::Decompress)
+    try {
+      $o = [IO.File]::Create($out)
+      try { $gs.CopyTo($o) } finally { $o.Dispose() }
+    } finally { $gs.Dispose() }
+  } finally { $in.Dispose() }
+}
+
+# Get-Pinned <asset> <out>: download one pinned asset and refuse it unless the SHA-256 matches.
+function Get-Pinned($asset, $out) {
+  if (-not $FfSha.ContainsKey($asset)) { Say "No pinned copy of $asset for this platform, so it is not installed."; return $false }
+  try { Invoke-WebRequest "$FfBase/$asset" -OutFile $out -UseBasicParsing -ErrorAction Stop } catch { return $false }
+  $got = (Get-FileHash $out -Algorithm SHA256).Hash.ToLower()
+  if ($got -ne $FfSha[$asset]) {
+    Remove-Item $out -Force -ErrorAction SilentlyContinue
+    Say "The $asset download did not match its pinned SHA-256 and was deleted."
+    return $false
+  }
+  return $true
+}
+
 $ffDir = Join-Path $rt 'ffmpeg'
 $ffExe = Join-Path $ffDir 'bin\ffmpeg.exe'
+$fpExe = Join-Path $ffDir 'bin\ffprobe.exe'
 if (-not $Demo -and -not (Test-Path $ffExe)) {
-  Say 'First run: downloading ffmpeg (about 120 MB, one time)...'
-  $zip = Join-Path $rt 'ffmpeg.zip'
+  Say 'First run: downloading ffmpeg and ffprobe (about 60 MB, one time)...'
+  New-Item -ItemType Directory -Force -Path (Join-Path $ffDir 'bin') | Out-Null
+  $gz = Join-Path $rt 'ffmpeg.gz'
+  $pz = Join-Path $rt 'ffprobe.gz'
   $ok = $false
-  foreach ($u in @('https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip', 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip')) {
-    try {
-      Invoke-WebRequest $u -OutFile $zip -UseBasicParsing -ErrorAction Stop
-      $tmp = Join-Path $rt 'ffmpeg-tmp'
-      if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
-      Expand-Zip $zip $tmp
-      $inner = Get-ChildItem $tmp -Directory | Select-Object -First 1
-      if (-not $inner) { throw 'unexpected archive layout' }
-      if (Test-Path $ffDir) { Remove-Item $ffDir -Recurse -Force }
-      Move-Item $inner.FullName $ffDir
-      Remove-Item $tmp -Recurse -Force
-      if (Test-Path $ffExe) { $ok = $true; break }
-    } catch { Say 'That ffmpeg download did not work, trying another copy...' }
+  try {
+    if ((Get-Pinned 'ffmpeg-win32-x64.gz' $gz) -and (Get-Pinned 'ffprobe-win32-x64.gz' $pz)) {
+      Expand-Gzip $gz $ffExe
+      Expand-Gzip $pz $fpExe
+      $ok = ((Test-Path $ffExe) -and (Test-Path $fpExe))
+    }
+  } catch { $ok = $false }
+  Remove-Item $gz, $pz -Force -ErrorAction SilentlyContinue
+  if (-not $ok) {
+    if (Test-Path $ffDir) { Remove-Item $ffDir -Recurse -Force -ErrorAction SilentlyContinue }
+    Say 'Note: ffmpeg could not be installed. The app still runs; video export and audio-file checks stay off until it is there.'
   }
-  Remove-Item $zip -Force -ErrorAction SilentlyContinue
-  if (-not $ok) { Say 'Note: ffmpeg could not be downloaded. The app still runs; video export and audio-file checks stay off until it is there.' }
 }
 $env:Path = "$nodeDir;$(Join-Path $ffDir 'bin');$env:Path"
 
-# 2b) Arabic caption font for burned-in captions (Noto Sans Arabic, free). Optional.
+# 2b) Arabic caption font for burned-in captions (Noto Sans Arabic, free). Optional, pinned like ffmpeg.
+$fontUrl = 'https://github.com/notofonts/arabic/releases/download/NotoSansArabic-v2.013/NotoSansArabic-v2.013.zip'
+$fontSha = '1301aceaea84c501cf2e6dcfb3182e2328c8eae5725817fcb239672bda7154f1'
 $fontDir = Join-Path $rt 'fonts'
 $fontFile = Join-Path $fontDir 'NotoSansArabic-Regular.ttf'
 if (-not (Test-Path $fontFile)) {
   try {
     Say 'First run: downloading the Arabic caption font (about 18 MB)...'
     $fz = Join-Path $rt 'font.zip'
-    Invoke-WebRequest 'https://github.com/notofonts/arabic/releases/download/NotoSansArabic-v2.013/NotoSansArabic-v2.013.zip' -OutFile $fz -UseBasicParsing -ErrorAction Stop
-    $ftmp = Join-Path $rt 'font-tmp'
-    if (Test-Path $ftmp) { Remove-Item $ftmp -Recurse -Force }
-    Expand-Zip $fz $ftmp
-    New-Item -ItemType Directory -Force -Path $fontDir | Out-Null
-    Get-ChildItem $ftmp -Recurse -Filter *.ttf | ForEach-Object { Copy-Item $_.FullName -Destination $fontDir -Force }
-    Remove-Item $ftmp -Recurse -Force
-    Remove-Item $fz -Force
+    Invoke-WebRequest $fontUrl -OutFile $fz -UseBasicParsing -ErrorAction Stop
+    if ((Get-FileHash $fz -Algorithm SHA256).Hash.ToLower() -ne $fontSha) {
+      Remove-Item $fz -Force
+      Say 'The Arabic font download did not match its pinned SHA-256 and was deleted.'
+    } else {
+      $ftmp = Join-Path $rt 'font-tmp'
+      if (Test-Path $ftmp) { Remove-Item $ftmp -Recurse -Force }
+      Expand-Zip $fz $ftmp
+      New-Item -ItemType Directory -Force -Path $fontDir | Out-Null
+      Get-ChildItem $ftmp -Recurse -Filter 'NotoSansArabic-*.ttf' |
+        Where-Object { $_.Name -in @('NotoSansArabic-Regular.ttf', 'NotoSansArabic-Bold.ttf') } |
+        ForEach-Object { Copy-Item $_.FullName -Destination $fontDir -Force }
+      Remove-Item $ftmp -Recurse -Force
+      Remove-Item $fz -Force
+    }
   } catch { Say 'Note: the Arabic caption font could not be downloaded; burned-in captions will use a Windows font instead.' }
 }
 if (Test-Path $fontFile) { $env:CAPTION_FONTS_DIR = $fontDir }

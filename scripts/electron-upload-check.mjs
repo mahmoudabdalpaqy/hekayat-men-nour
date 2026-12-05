@@ -1,23 +1,32 @@
-// Real Electron window: upload a PDF through the UI, wait for indexing, then search it and check the summary stance.
+// Real Electron window, clean state: upload a PDF through the UI, wait for indexing, search it, then export the
+// book as JSON and as text. Proves the library path on the PC the way a person would use it.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
 const FIXTURE = path.resolve('server/__tests__/fixtures/fx.pdf');
 const TITLE = 'كتاب تجريبي من الواجهة';
+const PORT = 9450;
+const DOWNLOADS = '/tmp/hk-downloads';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const app = spawn('xvfb-run', ['-a', 'npx', 'electron', '.', '--no-sandbox', '--remote-debugging-port=9433'], { stdio: ['ignore', 'pipe', 'pipe'] });
+fs.rmSync(DOWNLOADS, { recursive: true, force: true });
+fs.mkdirSync(DOWNLOADS, { recursive: true });
+
+const app = spawn('xvfb-run', ['-a', 'npx', 'electron', '.', '--no-sandbox', `--remote-debugging-port=${PORT}`], { stdio: ['ignore', 'pipe', 'pipe'] });
 let log = '';
 app.stdout.on('data', (d) => (log += d.toString()));
 app.stderr.on('data', (d) => (log += d.toString()));
 
-let tabs;
-for (let i = 0; i < 90; i++) {
-  try { tabs = await (await fetch('http://127.0.0.1:9433/json')).json(); if (tabs?.some((t) => t.type === 'page')) break; } catch {}
-  await sleep(500);
+let page;
+for (let i = 0; i < 120 && !page; i++) {
+  try {
+    const tabs = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
+    page = tabs.find((t) => t.type === 'page' && t.url.startsWith('http://127.0.0.1'));
+  } catch { /* not up yet */ }
+  if (!page) await sleep(500);
 }
-const page = (tabs ?? []).find((t) => t.type === 'page');
-if (!page) { console.log('no Electron page. log:\n' + log.slice(-600)); app.kill('SIGKILL'); process.exit(1); }
+if (!page) { console.log('no Electron page. log:\n' + log.slice(-800)); app.kill('SIGKILL'); process.exit(1); }
+console.log('page:', page.url);
 
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 await new Promise((r) => (ws.onopen = r));
@@ -32,7 +41,6 @@ const send = (method, params = {}) => new Promise((r) => { const i = ++id; pend.
 const ev = async (e) => (await send('Runtime.evaluate', { expression: e, awaitPromise: true, returnByValue: true }))?.result?.result?.value;
 const text = async () => (await ev('document.body.innerText')) ?? '';
 const clickText = (t) => ev(`(()=>{const b=[...document.querySelectorAll('button,a')].find(x=>x.textContent.trim()===${JSON.stringify(t)}&&!x.disabled);if(b){b.click();return b.textContent.trim()}return null})()`);
-const setInput = (sel, val) => ev(`(()=>{const i=document.querySelector(${JSON.stringify(sel)}); if(!i) return false; const s=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; s.call(i, ${JSON.stringify(val)}); i.dispatchEvent(new Event('input',{bubbles:true})); return true})()`);
 const waitFor = async (pred, ms, label) => {
   const started = Date.now();
   while (Date.now() - started < ms) { if (pred(await text())) return true; await sleep(1000); }
@@ -41,14 +49,13 @@ const waitFor = async (pred, ms, label) => {
 };
 
 await send('Page.enable'); await send('Runtime.enable'); await send('Network.enable'); await send('DOM.enable');
+await send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: DOWNLOADS });
 await sleep(5000);
 
 console.log('library tab:', await clickText('المكتبة الإسلامية'));
 await sleep(2500);
 console.log('add book:', await clickText('إضافة كتاب جديد'));
 await sleep(2000);
-
-// title + author are the first two text inputs of the upload form
 await ev(`(()=>{const ts=[...document.querySelectorAll('input[type=text]')]; const s=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; if(ts[0]){s.call(ts[0],${JSON.stringify(TITLE)});ts[0].dispatchEvent(new Event('input',{bubbles:true}));} if(ts[1]){s.call(ts[1],'مؤلف تجريبي');ts[1].dispatchEvent(new Event('input',{bubbles:true}));} return true})()`);
 
 let fileInputNodeId = 0;
@@ -60,41 +67,47 @@ for (let attempt = 0; attempt < 10 && !fileInputNodeId; attempt++) {
   fileInputNodeId = q?.result?.nodeId ?? 0;
   if (!fileInputNodeId) await sleep(700);
 }
-console.log('file input nodeId:', fileInputNodeId);
 if (fileInputNodeId) await send('DOM.setFileInputFiles', { nodeId: fileInputNodeId, files: [FIXTURE] });
 await sleep(1200);
-
-// the copyright confirmation is a checkbox whose label carries the rights text
-const rights = await ev(`(()=>{const cbs=[...document.querySelectorAll('input[type=checkbox]')]; const hit=cbs.find(c=>/أؤكد امتلاك/.test(c.closest('label')?.innerText||'') || /أؤكد امتلاك/.test(c.parentElement?.innerText||'')); if(!hit) return 'not found'; hit.click(); return 'clicked:'+hit.checked})()`);
-console.log('rights checkbox:', rights);
+console.log('rights checkbox:', await ev(`(()=>{const cbs=[...document.querySelectorAll('input[type=checkbox]')]; const hit=cbs.find(c=>/أؤكد امتلاك/.test(c.closest('label')?.innerText||'') || /أؤكد امتلاك/.test(c.parentElement?.innerText||'')); if(!hit) return 'not found'; hit.click(); return 'clicked:'+hit.checked})()`));
 await sleep(600);
-
 console.log('submit click:', await clickText('رفع وفهرسة الكتاب'));
-const uploaded = await waitFor((t) => t.includes(TITLE) && !t.includes('بيانات الكتاب المرفوع'), 150000, 'upload to finish');
-console.log('upload finished:', uploaded);
-const afterUpload = await text();
-const rows = afterUpload.split('\n').filter((l) => l.includes(TITLE)).length;
-console.log('title lines on page:', rows);
-const idx = afterUpload.indexOf('المكتبة الإسلامية');
-console.log('page snippet:', afterUpload.slice(idx, idx + 500).replace(/\n+/g, ' | '));
+console.log('upload finished:', await waitFor((t) => t.includes(TITLE) && !t.includes('بيانات الكتاب المرفوع'), 150000, 'upload'));
 
 // search the uploaded book
-const searchSel = 'input[placeholder*="كيف استقبل"]';
-console.log('search field:', await setInput(searchSel, 'غزوة بدر'));
-await ev(`(()=>{const i=document.querySelector(${JSON.stringify(searchSel)}); const f=i?.closest('form'); if(f) f.requestSubmit(); return !!f})()`);
-const searched = await waitFor((t) => /نتائج|مقتطف|صفحة/.test(t) && !t.includes('جارٍ البحث'), 120000, 'search results');
-const afterSearch = await text();
-console.log('search finished:', searched);
-const si = afterSearch.indexOf('غزوة بدر');
-console.log('search snippet:', afterSearch.slice(Math.max(0, si - 200), si + 600).replace(/\n+/g, ' | '));
+const searchInput = 'input[placeholder*="كيف استقبل"]';
+await ev(`(()=>{const i=document.querySelector(${JSON.stringify(searchInput)}); i.focus(); const s=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; s.call(i,'غزوة بدر'); i.dispatchEvent(new Event('input',{bubbles:true})); return i.value})()`);
+await send('Input.insertText', { text: ' ' });
+await send('Input.dispatchKeyEvent', { type: 'keyDown', windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8, key: 'Backspace' });
+await send('Input.dispatchKeyEvent', { type: 'keyUp', windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8, key: 'Backspace' });
+await sleep(400);
+console.log('search click:', await ev(`(()=>{const b=[...document.querySelectorAll('button')].find(x=>/بحث دلالي|بحث/.test(x.textContent)&&!x.disabled); if(!b) return 'missing'; b.click(); return b.textContent.trim()})()`));
+await waitFor((t) => t.includes('النصوص الأصلية') || t.includes('مكتبتك المفهرسة فارغة') || /Cannot read properties/.test(t), 90000, 'search results');
+await sleep(1500);
+const redBox = await ev(`document.querySelector('.bg-red-50')?.innerText || null`);
+const openPageButtons = await ev(`[...document.querySelectorAll('button')].filter(b=>/فتح الصفحة/.test(b.textContent)).length`);
+const summaryOff = await ev(`!!document.querySelector('[data-testid=lib-summary-off]')`);
+const summarizeBtn = await ev(`[...document.querySelectorAll('button')].some(b=>/تلخيص/.test(b.textContent))`);
+console.log('search red box:', redBox);
+console.log('search result cards (فتح الصفحة buttons):', openPageButtons);
+console.log('summary notice shown:', summaryOff, '| summarise button present:', summarizeBtn);
+const body = await text();
+const hit = body.indexOf('غزوة بدر');
+console.log('result snippet:', body.slice(Math.max(0, hit - 80), hit + 420).replace(/\n+/g, ' | '));
 
-// summary stance while the zero-cost lock is on
-const summaryOff = afterSearch.includes('تلخيص الكتب غير متاح حاليا');
-const summaryButton = await ev(`(()=>[...document.querySelectorAll('button')].some(b=>/تلخيص/.test(b.textContent)))()`);
-console.log('summary notice shown:', summaryOff, '| summary button present:', summaryButton);
-
-console.log('failed:', [...failed].join(' | ') || '(none)');
-console.log('errors:', [...new Set(errors)].join(' | ') || '(none)');
+// exports
+console.log('export json click:', await ev(`(()=>{const b=document.querySelector('[data-testid=lib-export-json]'); if(!b) return 'missing'; b.click(); return 'clicked'})()`));
+await sleep(4000);
+console.log('export txt click:', await ev(`(()=>{const b=document.querySelector('[data-testid=lib-export-txt]'); if(!b) return 'missing'; b.click(); return 'clicked'})()`));
+await sleep(4000);
+const files = fs.readdirSync(DOWNLOADS).map((f) => {
+  const st = fs.statSync(path.join(DOWNLOADS, f));
+  const head = fs.readFileSync(path.join(DOWNLOADS, f), 'utf8').slice(0, 120).replace(/\s+/g, ' ');
+  return `${f} (${st.size} bytes) starts: ${head}`;
+});
+console.log('downloaded files:', files.length ? files : '(none)');
+console.log('failed requests:', [...failed].join(' | ') || '(none)');
+console.log('page errors:', [...new Set(errors)].join(' | ') || '(none)');
 const shot = await send('Page.captureScreenshot', { format: 'png' });
 fs.writeFileSync('/tmp/electron-upload.png', Buffer.from(shot.data ?? shot.result?.data, 'base64'));
 fs.writeFileSync('/tmp/electron-app.log', log);

@@ -121,3 +121,26 @@ Losing it means never being able to update the installed app.
   provision ffmpeg into the user's app data on first run, or bundle a static build.
 - **Also open:** the launchers download ffmpeg and the font without a checksum. Pin SHA-256 for both the way
   Node is pinned.
+
+## 2026-12-05 12:57 — pinned downloads, and the desktop shell installs ffmpeg itself
+
+- **Pinned downloads (user's rule, via main):** every launcher download now has a versioned URL and a pinned
+  SHA-256, and a file that does not match is deleted instead of used. `start.sh` verifies and refuses (proven:
+  a corrupted payload is refused and removed, a real payload passes, a platform with no pin is refused).
+  `desktop/start.ps1` uses the same table; `scripts/check-provision-pins.mjs` fails when the tables drift and
+  is wired into the suite (`server/__tests__/provisionPins.test.ts`). The font zip is pinned too and only
+  Regular+Bold are extracted (not all 113 files).
+- **Desktop shell provisions ffmpeg:** `desktop/electron-main.cjs` checks PATH first, then
+  `<userData>/runtime/ffmpeg/bin`; if neither works it downloads the pinned ffmpeg+ffprobe, verifies the
+  SHA-256, gunzips, checks the binary runs, and puts the folder on the server's PATH. Proven in a real
+  Electron run with a broken ffmpeg stub on PATH: `[ffmpeg] installed into ...` then
+  `[ffmpeg] on the server PATH: ...` and the window opened. With a dead download host it logs
+  `install failed ... video export and audio-file checks stay off` and the app still opens.
+- **Verified in the real window this run:** upload of the PDF fixture through the UI (book listed with 10
+  pages), **export JSON and export TXT both downloaded** (`book-*.json` 2693 bytes with
+  `"format":"hekayat-book-export-v1"`, `book-*.txt` 2283 bytes with `--- صفحة 1 ---`), no failed requests, no
+  page errors. The red search box from the earlier run did not appear after the `rankChunks` fix.
+- **Still not proven:** search results rendering in the UI. The engine returns 5 matches for «غزوة بدر» on the
+  book uploaded through the UI (same `hybridSearchLibrary` the route calls), but the scripted click on
+  «بحث دلالي» produced no result cards. Needs one more look before search is called verified end to end.
+- Gates: tsc clean, eslint clean, **301/301 tests**, build:standalone ok.
