@@ -168,6 +168,9 @@ export async function indexUploadedBook(params: {
     if (params.forceOcr || avgChars < 45) {
       if (params.forceOcr || totalChars === 0 || process.env.GEMINI_API_KEY) {
         try {
+          // Node-only path, on purpose: external OCR needs Gemini, and ZERO_COST_LOCKED keeps it off.
+          // The phone build uses local extraction only (its own DocumentExtractor adapter), so the
+          // Buffer conversion here never has to exist on device. See docs/ON_DEVICE_ARCHITECTURE.md.
           const ocrResult = await ocrPdfWithGemini(Buffer.from(params.fileBuffer), 'application/pdf', params.title);
           if (ocrResult.pages.length > 0) {
             extractedPages = ocrResult.pages;
