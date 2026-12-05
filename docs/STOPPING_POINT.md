@@ -549,3 +549,27 @@ covered by unit tests only, not by a two-user browser run. Screenshots: `/downlo
 
 Not done in this item: relations UI, date editor, manual claim editing in the UI (API accepts them; no form yet).
 Gates: tsc clean, eslint clean, 422/422 tests.
+
+## 19:10 - Academy (mandate 15)
+
+Built: `server/academy.ts` (courses, lessons, MCQ and essay questions, `validateCourse`, `approveQuestion`,
+`learnerView`, `gradeAttempt`, file store with per-user progress), routes `/api/academy/*` (courses, attempt, progress,
+flashcards) and `/api/admin/academy/*` (list, create, approve question, delete), `src/components/AcademyPanel.tsx`
+(learner panel in the library, admin panel in content review).
+
+Rules (unit-tested, 7 tests): every lesson and question needs an openable source; a question reaches learners only
+after a named human who is not its author approves it; "ai" cannot approve; learners never receive the answer key
+(tested on the JSON, not only the page); MCQ graded on the server; essays are never auto-graded, the learner gets the
+model answer and its source; flashcards are built only from verified encyclopedia entries, so they carry a source.
+
+Proven in real headless Chrome (`scripts/academy-browser.mjs`, PASS): a course without a source is refused, a sourced
+one is created, the author's own approval is refused ("لا يعتمد الكاتب سؤاله بنفسه") and the state stays draft, then
+(second reviewer written into the store file, as with the encyclopedia, since there is one demo account) the learner sees
+the lesson with its source and the question, answers, gets 1/1 from the server and the result appears under "نتائجك".
+Screenshots: `/downloads/acd-1-admin.png`, `acd-2-learner.png`.
+
+Honest limits: no AI question generation (nothing generates distractors without a model, and none is allowed under
+ZERO_COST_LOCKED); the admin form creates one lesson and one MCQ per course (the API takes many); no essay entry form,
+no course editing; flashcards have no spaced-repetition schedule; the "answer key in page" check in the browser script
+is weak, the real check is the server-side unit test.
+Gates: tsc clean, eslint clean, 429/429 tests.

@@ -12,6 +12,7 @@ import {
 import { useStudioData, type AdminPlatformContentSnapshot } from '../../contexts/StudioDataContext';
 import { AdminSharingPanel } from '../SharingPanel';
 import { AdminEncyclopediaPanel } from '../EncyclopediaPanel';
+import { AdminAcademyPanel } from '../AcademyPanel';
 import { LocalAiPanel } from './LocalAiPanel';
 import type { StoryRecord } from '../../types/studio';
 
@@ -129,6 +130,7 @@ export function AdminContentView() {
     <div className="space-y-6">
       <AdminSharingPanel />
       <AdminEncyclopediaPanel />
+      <AdminAcademyPanel />
       <LocalAiPanel />
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>

@@ -74,6 +74,7 @@ import { ApprovalError, applyReviewDecision, loadStoryForVerification, saveVerif
 import { createScanGuard, ScanGuardError, type ScanGuard } from './scanGuard.ts';
 import { ImageApprovalError, inspectImageDataUrl, scanAndApprove, verifyApproval, type ImageScanner } from './imageApproval.ts';
 import { EncyclopediaStore, EncyclopediaError, ENTRY_KINDS, applyReview, draftEntryFromBookPage, newEntryId, type EncyclopediaEntry, type EntryKind } from './encyclopedia.ts';
+import { AcademyStore, AcademyError, approveQuestion, gradeAttempt, learnerView, newAcademyId, type Course, type Question, type Lesson } from './academy.ts';
 import { TenantMirror } from './registryMirror.ts';
 import { exportScenesToMp4, sweepStaleRenderDirs, validateExportParams, withExportSlot } from './videoExporter.ts';
 
@@ -370,6 +371,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   const reader = new ReaderStore(dataDir);
   const sharing = new SharingStore(dataDir);
   const encyclopedia = new EncyclopediaStore(dataDir);
+  const academy = new AcademyStore(dataDir);
   const draftError = (res: express.Response, err: unknown) => {
     if (err instanceof DraftError) {
       const status = { BAD_ID: 400, TOO_LARGE: 413, TOO_MANY: 409, CONFLICT: 409, NOT_FOUND: 404, CORRUPT: 500 }[err.code];
@@ -1024,6 +1026,49 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   app.delete('/api/admin/encyclopedia/:id', security.requireAuth(), security.requireRole('admin'), (req, res) => {
     res.json({ ok: encyclopedia.remove(String(req.params.id)) });
   });
+
+
+  // Learning academy (mandate 15). Learners get lessons and approved questions only, never the answer key; quizzes
+  // are graded here; essays are never auto-graded. Questions are approved by a named human who is not the author.
+  const acadFail = (res: express.Response, e: unknown) => {
+    if (e instanceof AcademyError) { res.status(e.status).json({ error: e.message, code: 'ACADEMY' }); return; }
+    res.status(500).json({ error: publicMessage(e, 'تعذر تنفيذ الطلب.') });
+  };
+  app.get('/api/academy/courses', security.requireAuth(), (_req, res) => { res.json({ courses: academy.courses().map(learnerView) }); });
+  app.get('/api/academy/progress', security.requireAuth(), (req, res) => { res.json({ attempts: academy.progress(req.auth!.uid) }); });
+  app.get('/api/academy/flashcards', security.requireAuth(), (_req, res) => {
+    res.json({ cards: encyclopedia.list({ verifiedOnly: true }).map((e) => ({ id: e.id, front: e.title, back: e.summary, sources: e.claims.flatMap((c) => c.sources).slice(0, 3) })) });
+  });
+  app.post('/api/academy/courses/:id/attempt', security.requireAuth(), (req, res) => {
+    try {
+      const c = academy.course(String(req.params.id));
+      if (!c) throw new AcademyError('المسار غير موجود.', 404);
+      const out = gradeAttempt(c, (rd(req).answers ?? {}) as Record<string, unknown>);
+      academy.record(req.auth!.uid, out.attempt);
+      res.json(out);
+    } catch (e) { acadFail(res, e); }
+  });
+  app.get('/api/admin/academy/courses', security.requireAuth(), security.requireRole('admin'), (_req, res) => { res.json({ courses: academy.courses() }); });
+  app.post('/api/admin/academy/courses', security.requireAuth(), security.requireRole('admin'), (req, res) => {
+    try {
+      const b = rd(req); const uid = req.auth!.uid;
+      const lessons = (Array.isArray(b.lessons) ? b.lessons : []).map((l: Partial<Lesson>) => ({ id: newAcademyId('les'), title: String(l.title ?? ''), body: String(l.body ?? ''), sources: Array.isArray(l.sources) ? l.sources : [] })) as Lesson[];
+      const questions = (Array.isArray(b.questions) ? b.questions : []).map((q: Partial<Question>) => ({
+        id: newAcademyId('q'), kind: q.kind === 'essay' ? 'essay' : 'mcq', prompt: String(q.prompt ?? ''), choices: q.choices, answerIndex: q.answerIndex, modelAnswer: q.modelAnswer,
+        sources: Array.isArray(q.sources) ? q.sources : [], origin: q.origin === 'ai' ? 'ai' : 'human', createdBy: uid, status: 'draft',
+      })) as Question[];
+      const course: Course = { id: newAcademyId('crs'), title: String(b.title ?? ''), description: String(b.description ?? ''), lessons, questions, createdBy: uid, updatedAt: new Date().toISOString() };
+      res.status(201).json(academy.putCourse(course));
+    } catch (e) { acadFail(res, e); }
+  });
+  app.post('/api/admin/academy/courses/:id/questions/:qid/approve', security.requireAuth(), security.requireRole('admin'), (req, res) => {
+    try {
+      const c = academy.course(String(req.params.id));
+      if (!c) throw new AcademyError('المسار غير موجود.', 404);
+      res.json(academy.putCourse(approveQuestion(c, String(req.params.qid), req.auth!.uid)));
+    } catch (e) { acadFail(res, e); }
+  });
+  app.delete('/api/admin/academy/courses/:id', security.requireAuth(), security.requireRole('admin'), (req, res) => { res.json({ ok: academy.removeCourse(String(req.params.id)) }); });
 
   // Grounded summary of one of the caller's own indexed books (page-cited, tenant-isolated)
   app.post('/api/library/book/:bookId/summarize', security.requireAuth(), async (req, res) => {
