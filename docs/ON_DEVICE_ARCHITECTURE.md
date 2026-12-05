@@ -63,6 +63,12 @@ Generated at build time (`npm run build:starter`, part of `build:standalone`), n
   server - the library screen returned passages from ابن هشام and الواقدي with page numbers
   (`node scripts/standalone-starter-browser.mjs`). Semantic ranking still needs a model; on device the
   search is lexical + heading/title boost.
+- Local endpoints answered on the device so far: `GET /api/auth/session`, `GET /api/library/starter`,
+  `POST /api/library/search`, `GET /api/library/book/:id/page/:n`, `GET /api/library/book/:id/sections`,
+  `DELETE /api/library/book/:id` (starter books refused). The reader endpoints are covered by
+  `server/__tests__/ondeviceReader.test.ts` against the real device modules; opening the reader from the
+  UI in headless Chrome was not yet confirmed (the click registered, no dialog appeared).
+- Not local yet: upload (needs the browser PDF/DOCX extractor), export, timeline, summarise, media.
 - The storage seams are portable: IndexedDB adapters implement both of them, the engine indexes, searches
   and re-embeds a book with `dataDir` pointed at a path that does not exist, and the adapters pass the same
   behaviour checks in real Chrome (`node scripts/ondevice-storage-browser.mjs`).
