@@ -35,6 +35,9 @@ console.log('js click:', await ev(`(()=>{const b=[...document.querySelectorAll('
 await sleep(10000);
 console.log('NETWORK to /api/library/search:', net.length ? net.join(' | ') : 'NONE');
 console.log('CONSOLE (all):', logs.join(' || ').slice(0, 1200) || 'none');
+const around = await ev(`(()=>{const t=document.body.innerText; const i=t.indexOf('بحث دلالي'); return t.slice(i, i+1600);})()`);
+console.log('AROUND SEARCH:', (around||'').replace(/\n+/g,' | ').slice(0,1500));
+console.log('BADR COUNT:', await ev(`(document.body.innerText.match(/بدر/g)||[]).length`));
 const state = await ev(`JSON.stringify({ resultCards: (document.body.innerText.match(/صفحة الملف \\(PDF\\)/g) || []).length, error: document.querySelector('[data-testid=lib-search-error]')?.innerText || null, tail: document.body.innerText.slice(-900) })`);
 console.log('DOM STATE:', state);
 const sw = await ev(`navigator.serviceWorker && navigator.serviceWorker.controller ? 'controlled' : 'not controlled'`);

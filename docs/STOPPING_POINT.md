@@ -247,3 +247,21 @@ Next run: (1) read the on-device index state in the browser (IndexedDB `listTena
 and find why the starter books are not searchable; (2) show an explicit "nothing found" line when a search ran
 and returned no hits, so the user is never left with silence; (3) re-run the browser check and capture the
 passage/book/volume/page for a hit as evidence.
+
+## 2026-12-05 14:05 — search fixed and proven in the built app
+
+Root cause found with two probes:
+- `[local-search] {"q":"غزوة بدر","category":"الكل","hits":8}` — the on-device search returns 8 hits, so the
+  engine and the starter index (1616 + 466 + 1144 chunks in IndexedDB) were fine all along.
+- The whole results block in `LibraryView` was gated on `{searchSummary && ...}`, and the on-device answer
+  returns `summary: ''`, so eight hits were thrown away and the screen stayed silent.
+
+Fix: the block renders when there are hits, a summary, or an explicit "nothing found" state; the note says the
+passages are the books' own text (no model); a search that finds nothing now says so
+(`lib_no_results`); the results list and the panel carry `data-testid`s for the browser check.
+
+Proven in the built app in headless Chrome (real typing, mouse-free submit, 40 s for the starter index):
+8 result cards, «النصوص الأصلية المستخرجة (8)», first hit السيرة النبوية · الجزء · صفحة الملف (PDF): 704 ·
+الصفحة المطبوعة: 151 · عنوان مطابق: «غزوة بدر الكبرى» · passage text · «فتح الصفحة الأصلية».
+
+Gates: tsc clean, eslint clean, 314/314 tests, build:standalone ok.

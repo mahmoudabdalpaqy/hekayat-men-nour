@@ -573,11 +573,11 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
           </div>
         )}
 
-        {searchSummary && (
-          <div className="space-y-4 pt-2 border-t border-[#E4E6E1] dark:border-[#243530]">
+        {(searchResults.length > 0 || searchSummary !== null || insufficientEvidence) && (
+          <div data-testid="lib-search-output" className="space-y-4 pt-2 border-t border-[#E4E6E1] dark:border-[#243530]">
             <div
               className={`p-4 rounded-xl border ${
-                insufficientEvidence
+                insufficientEvidence && searchResults.length === 0
                   ? 'bg-amber-50/70 dark:bg-amber-950/20 border-amber-200 dark:border-amber-900'
                   : 'bg-[#F8F8F6] dark:bg-[#111B18] border-[#E4E6E1] dark:border-[#243530]'
               } space-y-1.5`}
@@ -585,11 +585,15 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
               <p className="text-xs font-semibold text-[#8C651D] dark:text-[#E5C88B]">
                 {aiGenerated ? t('lib_ai_summary') : t('lib_matches_only')}
               </p>
-              <p className="text-sm leading-relaxed text-[#14201B] dark:text-[#F1F5F3]">{searchSummary}</p>
+              {searchResults.length === 0 && insufficientEvidence ? (
+                <p data-testid="lib-search-empty" className="text-sm leading-relaxed text-[#14201B] dark:text-[#F1F5F3]">{t('lib_no_results')}</p>
+              ) : (
+                <p className="text-sm leading-relaxed text-[#14201B] dark:text-[#F1F5F3]">{searchSummary || t('lib_results_only')}</p>
+              )}
             </div>
 
             {searchResults.length > 0 && (
-              <div className="space-y-3">
+              <div data-testid="lib-search-results" className="space-y-3">
                 <h4 className="text-sm font-bold text-[#14201B] dark:text-[#F1F5F3]">
                   {t('lib_orig_texts',{n: searchResults.length})}
                 </h4>
