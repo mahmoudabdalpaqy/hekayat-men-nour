@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { auth } from './firebase';
 import { translate } from '../i18n';
+import { localApiResponse } from '../ondevice/localApi';
 
 export async function getFreshIdToken(forceRefresh = false): Promise<string> {
   const user = auth.currentUser;
@@ -11,6 +12,11 @@ export async function getFreshIdToken(forceRefresh = false): Promise<string> {
 }
 
 export async function authFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  // Standalone app: no server exists, so the endpoints we can answer on the device are answered here
+  // before any network or sign-in check. Anything not handled locally still fails visibly.
+  const local = localApiResponse(input, init.method ?? 'GET');
+  if (local) return local;
+
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     throw new Error(translate('api_offline'));
   }

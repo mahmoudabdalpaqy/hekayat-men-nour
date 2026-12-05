@@ -40,6 +40,10 @@ Cannot be free or cannot work without internet:
   served statically, the landing page and then the dashboard render in real headless Chrome, and the only
   requests that fail are `GET /api/auth/session` and `GET /api/library/starter` (both 404). Nothing else
   in the first screen needs a server. Reproduce: `node scripts/standalone-gap-browser.mjs`.
+- After `src/ondevice/localApi.ts` answers those two endpoints on the device (local owner profile,
+  no starter books bundled yet), the same run shows **zero failed requests and zero console errors**:
+  the standalone build is a working shell with no server. Endpoints it does not handle still fail
+  visibly instead of being faked.
 - The storage seams are portable: IndexedDB adapters implement both of them, the engine indexes, searches
   and re-embeds a book with `dataDir` pointed at a path that does not exist, and the adapters pass the same
   behaviour checks in real Chrome (`node scripts/ondevice-storage-browser.mjs`).
