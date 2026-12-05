@@ -23,11 +23,13 @@ export interface AccountExport {
   /** Stories this account shared (snapshots, states, the decision history). */
   shares?: unknown;
   academy?: unknown;
+  /** Video projects with their 12 stages and products (summary, scenes, subtitles). */
+  videoPipeline?: unknown;
   notIncluded: string[];
 }
 
 /** Everything the server holds for this account that is readable as data. Binary files are listed, not bundled (no archive library in the project). */
-export async function buildAccountExport(opts: { registry: TenantRegistryStore; drafts: DraftStore; firestore: TrustedFirestore; uid: string; reader?: unknown; shares?: unknown; academy?: unknown }): Promise<AccountExport> {
+export async function buildAccountExport(opts: { registry: TenantRegistryStore; drafts: DraftStore; firestore: TrustedFirestore; uid: string; reader?: unknown; shares?: unknown; academy?: unknown; videoPipeline?: unknown }): Promise<AccountExport> {
   const { registry, drafts, firestore, uid } = opts;
   const t = registry.getTenant(uid);
   const stories: AccountExport['stories'] = [];
@@ -65,6 +67,7 @@ export async function buildAccountExport(opts: { registry: TenantRegistryStore; 
     ...(opts.reader !== undefined ? { reader: opts.reader } : {}),
     ...(opts.shares !== undefined ? { shares: opts.shares } : {}),
     ...(opts.academy !== undefined ? { academy: opts.academy } : {}),
+    ...(opts.videoPipeline !== undefined ? { videoPipeline: opts.videoPipeline } : {}),
     projects: registry.listProjectsForTenant(uid).map((p) => ({ projectId: p.projectId, ...(p.storyId ? { storyId: p.storyId } : {}) })),
     notIncluded: [
       'The uploaded book, audio, image and video FILES themselves: only their names and sizes are listed. Download them from the app before deleting.',

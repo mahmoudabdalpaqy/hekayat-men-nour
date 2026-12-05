@@ -50,6 +50,7 @@ import {
 import { summariseExtractive, summaryLevel } from './extractiveSummary.ts';
 import { scenesFromSummaryLines } from './videoScenesFromSource.ts';
 import { srtFromScenes } from './captions.ts';
+import { VideoPipelineStore, PipelineError, STAGES, progressOf, type StageId } from './videoPipeline.ts';
 import { applyOrder, reorderWithLocalModel } from './localSummary.ts';
 import { migrateLegacyDataToTenants } from './migration.ts';
 import { DraftError, DraftStore } from './draftStore.ts';
@@ -372,6 +373,16 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   const drafts = new DraftStore(dataDir);
   const reader = new ReaderStore(dataDir);
   const sharing = new SharingStore(dataDir);
+  const videoPipelines = new VideoPipelineStore(dataDir, {
+    loadBook: async (uid, bookId) => {
+      const book = await getBookIndex(bookId, uid, dataDir) ?? await getBookIndex(bookId, STARTER_OWNER_ID, dataDir);
+      if (!book || (book.ownerId !== uid && book.ownerId !== STARTER_OWNER_ID)) return null;
+      return {
+        bookTitle: book.bookTitle,
+        chunks: book.chunks.map((c) => ({ chunkId: c.chunkId, text: c.text, pdfPageNumber: c.pdfPageNumber, printedPageNumber: c.printedPageNumber, section: c.section, headings: c.headings })),
+      };
+    },
+  });
   const encyclopedia = new EncyclopediaStore(dataDir);
   const academy = new AcademyStore(dataDir);
   const draftError = (res: express.Response, err: unknown) => {
@@ -414,7 +425,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   // ---- Account export and deletion (mandate 17.9). Server-side only; the account must confirm in words. ----
   app.get('/api/account/export', security.requireAuth(), async (req, res) => {
     try {
-      const out = await buildAccountExport({ registry, drafts, firestore: trustedFs, uid: req.auth!.uid, reader: reader.get(req.auth!.uid), academy: { attempts: academy.progress(req.auth!.uid), cards: academy.cardStates(req.auth!.uid) }, shares: sharing.listForOwner(req.auth!.uid).map((r) => ({ ...r, reports: r.reports.map((p) => ({ id: p.id, reason: p.reason, at: p.at, status: p.status })) })) });
+      const out = await buildAccountExport({ registry, drafts, firestore: trustedFs, uid: req.auth!.uid, reader: reader.get(req.auth!.uid), videoPipeline: videoPipelines.list(req.auth!.uid).map((r) => videoPipelines.get(req.auth!.uid, r.id)), academy: { attempts: academy.progress(req.auth!.uid), cards: academy.cardStates(req.auth!.uid) }, shares: sharing.listForOwner(req.auth!.uid).map((r) => ({ ...r, reports: r.reports.map((p) => ({ id: p.id, reason: p.reason, at: p.at, status: p.status })) })) });
       res.setHeader('Content-Disposition', 'attachment; filename="hekayat-account-export.json"');
       res.json(out);
     } catch (e) { console.error('Account export failed:', e instanceof Error ? e.message : 'unknown'); res.status(500).json({ error: 'تعذّر تجهيز نسخة بياناتك.' }); }
@@ -1276,6 +1287,56 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
       console.error('Video scenes from book error:', err);
       res.status(500).json({ error: publicMessage(err, 'تعذر بناء مشاهد الفيديو من الكتاب.') });
     }
+  });
+
+  // The 12-stage video pipeline (mandate 13.2): saved on the server, resumable after the browser closes.
+  const pipelineFail = (res: express.Response, err: unknown, fallback: string) => {
+    if (err instanceof PipelineError) { res.status(err.status).json({ error: err.message, code: err.code }); return; }
+    console.error('Video pipeline error:', err);
+    res.status(500).json({ error: publicMessage(err, fallback) });
+  };
+  const stageParam = (v: unknown): StageId => {
+    if (typeof v !== 'string' || !(STAGES as readonly string[]).includes(v)) throw new PipelineError('Unknown stage.', 400, 'BAD_INPUT');
+    return v as StageId;
+  };
+  const pipelineView = (rec: ReturnType<typeof videoPipelines.get>) => ({ ...rec, progress: progressOf(rec) });
+  app.get('/api/video-pipeline', security.requireAuth(), (req, res) => {
+    try { res.json({ projects: videoPipelines.list(req.auth!.uid).map((r) => ({ ...r, progress: progressOf(r) })), stages: STAGES }); } catch (err) { pipelineFail(res, err, 'تعذر قراءة مشاريع الفيديو.'); }
+  });
+  app.get('/api/video-pipeline/:id', security.requireAuth(), (req, res) => {
+    try { res.json(pipelineView(videoPipelines.get(req.auth!.uid, req.params.id))); } catch (err) { pipelineFail(res, err, 'تعذر قراءة مشروع الفيديو.'); }
+  });
+  app.post('/api/video-pipeline', security.requireAuth(), async (req, res) => {
+    try {
+      const auth = req.auth!;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      let rec = await videoPipelines.create(auth.uid, { title: body.title, mode: body.mode, source: body.source, settings: body.settings });
+      if (body.run !== false) rec = await videoPipelines.run(auth.uid, rec.id);
+      registry.touchActivity(auth.uid);
+      res.status(201).json(pipelineView(rec));
+    } catch (err) { pipelineFail(res, err, 'تعذر إنشاء مشروع الفيديو.'); }
+  });
+  app.post('/api/video-pipeline/:id/run', security.requireAuth(), async (req, res) => {
+    try { res.json(pipelineView(await videoPipelines.run(req.auth!.uid, req.params.id))); } catch (err) { pipelineFail(res, err, 'تعذر تشغيل مراحل الفيديو.'); }
+  });
+  app.post('/api/video-pipeline/:id/stages/:stage/:action', security.requireAuth(), async (req, res) => {
+    try {
+      const uid = req.auth!.uid; const stage = stageParam(req.params.stage); const { id, action } = req.params;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      let rec;
+      if (action === 'approve') rec = await videoPipelines.approve(uid, id, stage);
+      else if (action === 'skip') rec = await videoPipelines.skip(uid, id, stage);
+      else if (action === 'redo') rec = await videoPipelines.redo(uid, id, stage);
+      else if (action === 'complete') rec = await videoPipelines.complete(uid, id, stage, body.videoUrl);
+      else throw new PipelineError('Unknown action.', 400, 'BAD_INPUT');
+      res.json(pipelineView(rec));
+    } catch (err) { pipelineFail(res, err, 'تعذر تحديث المرحلة.'); }
+  });
+  app.put('/api/video-pipeline/:id/scenes', security.requireAuth(), async (req, res) => {
+    try { res.json(pipelineView(await videoPipelines.editScenes(req.auth!.uid, req.params.id, (req.body ?? {}).scenes))); } catch (err) { pipelineFail(res, err, 'تعذر حفظ تعديل المشاهد.'); }
+  });
+  app.delete('/api/video-pipeline/:id', security.requireAuth(), async (req, res) => {
+    try { await videoPipelines.remove(req.auth!.uid, req.params.id); res.json({ deleted: true }); } catch (err) { pipelineFail(res, err, 'تعذر حذف مشروع الفيديو.'); }
   });
 
   // Subtitle file (.srt) for a set of scenes: the words are the scenes' own words, timed across each scene.
