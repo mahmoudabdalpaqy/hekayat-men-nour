@@ -211,6 +211,9 @@ export function gutendexAdapter(fetchText: FetchText): BookDiscoveryAdapter {
 
 const OPENLIBRARY_HOSTS = ['openlibrary.org'];
 
+/** Open Library's language filter takes MARC codes, not ISO 639-1. */
+const MARC_LANG: Record<string, string> = { ar: 'ara', en: 'eng', fr: 'fre', fa: 'per', ur: 'urd', tr: 'tur', de: 'ger', es: 'spa', it: 'ita', ru: 'rus' };
+
 interface OpenLibraryDoc {
   key: string;
   title: string;
@@ -233,7 +236,8 @@ export function openLibraryAdapter(fetchText: FetchText): BookDiscoveryAdapter {
       if (query.title?.trim()) params.set('title', query.title.trim());
       if (query.author?.trim()) params.set('author', query.author.trim());
       if (query.subject?.trim()) params.set('subject', query.subject.trim());
-      if (query.language?.trim()) params.set('language', query.language.trim().slice(0, 2).toLowerCase());
+      // Open Library filters on MARC 3-letter codes: sending "en" silently matches nothing.
+      if (query.language?.trim()) params.set('language', MARC_LANG[query.language.trim().slice(0, 2).toLowerCase()] ?? query.language.trim());
       if (![...params.keys()].length) return []; // Open Library needs at least one field; never send a blank query
       params.set('limit', String(Math.min(query.limit ?? 10, 20)));
       params.set('fields', 'key,title,author_name,first_publish_year,language,subject,public_scan_b,ia,ebook_access');
@@ -262,6 +266,71 @@ export function openLibraryAdapter(fetchText: FetchText): BookDiscoveryAdapter {
   };
 }
 
+const ARCHIVE_HOSTS = ['archive.org'];
+
+interface ArchiveDoc {
+  identifier: string;
+  title?: string;
+  creator?: string | string[];
+  year?: string | number;
+  language?: string | string[];
+  subject?: string | string[];
+  licenseurl?: string;
+  collection?: string | string[];
+}
+
+/**
+ * Internet Archive: the one free source here that really does hold full texts, including many Arabic scans.
+ * Its rights come from the item's own `licenseurl` - a public-domain mark means a download may be offered, and
+ * anything else (including no mark at all) is treated as metadata only. Nothing is ever downloaded by this call.
+ */
+export function internetArchiveAdapter(fetchText: FetchText): BookDiscoveryAdapter {
+  return {
+    id: 'archive',
+    name: 'أرشيف الإنترنت',
+    async search(query) {
+      const terms: string[] = ['mediatype:texts'];
+      const text = [query.title, query.author, query.subject].filter((x) => x && x.trim()).join(' ');
+      if (text) terms.push(`(${text})`);
+      // `language:(en)` makes the archive's search return HTTP 502; the bare field form works.
+      if (query.language) terms.push(`language:${query.language.trim().slice(0, 2).toLowerCase()}`);
+      const params = new URLSearchParams();
+      params.set('q', terms.join(' AND '));
+      params.set('rows', String(Math.min(query.limit ?? 10, 20)));
+      params.append('fl[]', 'identifier');
+      params.append('fl[]', 'title');
+      params.append('fl[]', 'creator');
+      params.append('fl[]', 'year');
+      params.append('fl[]', 'language');
+      params.append('fl[]', 'subject');
+      params.append('fl[]', 'licenseurl');
+      params.append('output', 'json');
+      const body = await fetchText(`https://archive.org/advancedsearch.php?${params.toString()}`);
+      const json = JSON.parse(body) as { response?: { docs?: ArchiveDoc[] } };
+      const docs = json.response?.docs ?? [];
+      const first = (v: string | number | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
+      return docs.filter((d) => d.identifier).map((d) => {
+        const licenseUrl = (d.licenseurl ?? '').trim() || null;
+        const publicDomain = !!licenseUrl && /publicdomain|public-domain|creativecommons\.org\/publicdomain|zero\/1\.0/i.test(licenseUrl);
+        const details = `https://archive.org/details/${encodeURIComponent(d.identifier)}`;
+        return {
+          id: `archive:${d.identifier}`,
+          title: (first(d.title) ?? d.identifier).toString(),
+          author: (first(d.creator) ?? 'غير معروف').toString(),
+          year: d.year ? Number(String(first(d.year)).slice(0, 4)) || null : null,
+          language: (first(d.language) ?? 'und').toString(),
+          subject: first(d.subject) ? String(first(d.subject)) : null,
+          sourceName: 'Internet Archive',
+          sourcePageUrl: details,
+          previewUrl: null,
+          fullTextUrl: publicDomain ? details : null,
+          rights: classifyRights({ license: publicDomain ? 'public domain' : licenseUrl ?? '', licenseUrl, hasFullText: publicDomain }),
+        } satisfies DiscoveryBook;
+      });
+    },
+  };
+}
+
 export function defaultFetchText(opts: Pick<SafeFetchOptions, 'lookup' | 'fetchImpl' | 'timeoutMs'> = {}): (hosts: string[]) => FetchText {
   return (hosts) => async (url) => (await safeFetchText(url, { allowedHosts: hosts, ...opts })).text;
 }
@@ -278,6 +347,7 @@ export async function discoverBooks(
   const adapters = deps.adapters ?? [
     starterCatalogueAdapter,
     gutendexAdapter(fetchFor ?? defaultFetchText({ lookup: deps.lookup, fetchImpl: deps.fetchImpl })(GUTENDEX_HOSTS)),
+    internetArchiveAdapter(fetchFor ?? defaultFetchText({ lookup: deps.lookup, fetchImpl: deps.fetchImpl })(ARCHIVE_HOSTS)),
     openLibraryAdapter(fetchFor ?? defaultFetchText({ lookup: deps.lookup, fetchImpl: deps.fetchImpl })(OPENLIBRARY_HOSTS)),
   ];
   const outcomes = await Promise.all(
@@ -301,4 +371,4 @@ export async function discoverBooks(
   return { results: [...seen.values()], adapters: outcomes.map((o) => o.outcome) };
 }
 
-export { GUTENDEX_HOSTS, OPENLIBRARY_HOSTS };
+export { ARCHIVE_HOSTS, GUTENDEX_HOSTS, OPENLIBRARY_HOSTS };

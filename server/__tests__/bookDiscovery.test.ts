@@ -4,9 +4,11 @@ import {
   classifyRights,
   discoverBooks,
   gutendexAdapter,
+  internetArchiveAdapter,
   openLibraryAdapter,
   starterCatalogueAdapter,
   languageLabel,
+  ARCHIVE_HOSTS,
   GUTENDEX_HOSTS,
   OPENLIBRARY_HOSTS,
 } from '../bookDiscovery.ts';
@@ -106,6 +108,31 @@ describe('discovery adapters', () => {
     assert.equal(books[2].rights.status, 'metadata_only');
   });
 
+  it('Internet Archive: a public-domain mark offers the text, an unmarked item stays metadata only', async () => {
+    const adapter = internetArchiveAdapter(fixture({ response: { docs: [
+      { identifier: 'pd-book', title: 'Public domain book', creator: 'A', year: '1890', language: 'ar', licenseurl: 'http://creativecommons.org/publicdomain/mark/1.0/' },
+      { identifier: 'unknown-book', title: 'Unmarked book', creator: ['B', 'C'], language: ['ar'] },
+    ] } }));
+    const books = await adapter.search({ title: 'anything', language: 'ar' });
+    assert.equal(books.length, 2);
+    assert.equal(books[0].rights.status, 'downloadable');
+    assert.equal(books[0].fullTextUrl, 'https://archive.org/details/pd-book');
+    assert.equal(books[0].year, 1890);
+    assert.equal(books[1].rights.status, 'metadata_only');
+    assert.equal(books[1].fullTextUrl, null);
+    assert.equal(books[1].author, 'B');
+  });
+
+  it('Internet Archive is only ever asked through archive.org', async () => {
+    const seen: string[] = [];
+    const adapter = internetArchiveAdapter(async (url) => { seen.push(url); return JSON.stringify({ response: { docs: [] } }); });
+    await adapter.search({ title: 'x' });
+    assert.equal(seen.length, 1);
+    assert.match(seen[0], /^https:\/\/archive\.org\/advancedsearch\.php\?/);
+    assert.match(seen[0], /mediatype%3Atexts/);
+    assert.ok(!/language%3A%5C%28|language:\(/.test(seen[0]), 'the archive returns 502 for language:(xx)');
+  });
+
   it('Open Library is never queried with an empty search', async () => {
     const adapter = openLibraryAdapter(async () => { throw new Error('must not fetch'); });
     assert.deepEqual(await adapter.search({}), []);
@@ -181,6 +208,12 @@ describe('url guard', () => {
     let n = 0;
     const loop = (async () => new Response(null, { status: 302, headers: { location: `https://gutendex.com/hop${++n}` } })) as unknown as typeof fetch;
     await assert.rejects(() => safeFetchText('https://gutendex.com/start', { allowedHosts: GUTENDEX_HOSTS, fetchImpl: loop, lookup: publicLookup, maxRedirects: 2 }), UnsafeUrlError);
+  });
+
+  it('the archive.org allowlist is its own list', async () => {
+    await assert.rejects(() => assertSafeUrl('https://openlibrary.org/search.json', ARCHIVE_HOSTS, publicLookup), UnsafeUrlError);
+    const ok = await assertSafeUrl('https://archive.org/advancedsearch.php?q=x', ARCHIVE_HOSTS, publicLookup);
+    assert.equal(ok.hostname, 'archive.org');
   });
 
   it('Open Library host allowlist does not cover Gutendex and the reverse', async () => {

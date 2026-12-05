@@ -503,3 +503,28 @@ private IP literals, a redirect to 127.0.0.1, an oversized body and a redirect l
 clean, 407/407 tests.
 
 NOT done yet: the search UI inside the app and a browser proof of it.
+
+## 2026-12-05 18:15 — discovery in the app, and what the live sources really answered
+
+The search UI is in: `src/components/DiscoveryPanel.tsx` at the end of the library screen (`discovery-panel`,
+`dsc-title`, `dsc-author`, `dsc-lang`, `dsc-search`, `dsc-adapters`, `dsc-item`, `dsc-rights[data-state]`,
+`dsc-note`, `dsc-source-link`, `dsc-fulltext`, `dsc-msg`, `dsc-empty`). The full-text link only renders when the
+server says the licence allows a download, so the UI cannot offer a link the rights model refused.
+
+Proven in real Chrome (`scripts/discovery-browser.mjs`, PASS): an empty query says what is missing instead of
+calling the server; "السيرة" returns 12 results from the bundled OpenITI catalogue and Open Library, every one
+carrying a licence state, none of them offering a download; a second search (Quran, English) re-runs and returns
+9 Open Library records. Screenshots: `/downloads/discovery-1.png`, `/downloads/discovery-2.png`.
+
+Three defects only the live run found, all fixed:
+- Gutendex answers 403 to this host, so the Gutenberg adapter reports "failed" rather than pretending. It is kept
+  but not relied on.
+- `language:(en)` makes the archive.org search return HTTP 502; the bare `language:en` form works.
+- Open Library's language filter takes MARC codes, not ISO 639-1: `language=en` silently returns zero, `language=eng`
+  returns thousands. A silent zero is the worst kind of wrong answer, so the adapter now maps the code.
+
+Internet Archive was added as the source that really holds full texts (including Arabic scans); its rights come
+from each item's own `licenseurl`, and an item with no mark stays metadata only. It answered on one search and
+returned 502 on another in this run, which the adapters line reports as it happens.
+
+Gates: tsc clean, eslint clean, 410/410 tests.
