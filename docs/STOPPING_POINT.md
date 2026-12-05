@@ -85,6 +85,11 @@ Losing it means never being able to update the installed app.
   IndexedDB (`node scripts/ondevice-storage-browser.mjs`, prints read/list/find/partial/bytes results);
   the bundled adapter is 5.3 KB and contains no `node:` reference at all.
 
+- Step 6 (done): ranking moved to `server/librarySearch.ts` (`rankChunks`) - no Node, no I/O, books and an
+  optional query embedder passed in. `hybridSearchLibrary` is now a thin wrapper that loads the books and
+  passes `embedWithProvider`; the on-device search calls the same function with no embedder, so there is
+  one ranking implementation, not two. `LOCAL_MODEL_ID` lives there and `localEmbeddings` re-exports it.
+
 ## Next steps, in order
 
 1. Install the signed APK on the owner's phone and report what actually works there. (Done: it installs

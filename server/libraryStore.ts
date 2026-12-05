@@ -9,6 +9,7 @@ import {
 } from './tenantRegistry.ts';
 import { getBookIndexStorage, getBookFileStorage } from './bookStorage.ts';
 import { getDocumentExtractor } from './documentExtract.ts';
+import { rankChunks } from './librarySearch.ts';
 import {
   cosineSimilarity,
   detectPrintedPageFromText,
@@ -323,41 +324,11 @@ export async function hybridSearchLibrary(params: {
   const books = [
     ...(await loadTenantIndexedBooks(params.ownerId, params.dataDir)),
     ...(params.ownerId === STARTER_OWNER_ID ? [] : await loadTenantIndexedBooks(STARTER_OWNER_ID, params.dataDir)),
-  ].filter(
-    (b) => !params.category || params.category === 'الكل' || b.category === params.category
-  );
+  ].filter((b) => !params.category || params.category === 'الكل' || b.category === params.category);
 
-  const allChunks = books.flatMap((b) => b.chunks.map((c) => ({ chunk: c, model: b.embeddingModel ?? GEMINI_EMBEDDING_MODEL_ID })));
-  if (allChunks.length === 0) return [];
-
-  const normalizedQuery = normalizeArabic(params.query);
-  // One query vector per embedding model that the searched books actually use (never mix dimensions).
-  const queryVecs = new Map<string, number[]>();
-  for (const model of new Set(allChunks.filter((c) => c.chunk.embedding.length > 0).map((c) => c.model))) {
-    try {
-      const res = await embedWithProvider([params.query], 'query', model);
-      queryVecs.set(model, res[0] ?? []);
-    } catch {
-      queryVecs.set(model, []);
-    }
-  }
-
-  const scored = allChunks.map(({ chunk, model }) => {
-    const queryVec = queryVecs.get(model) ?? [];
-    let sem = queryVec.length > 0 && chunk.embedding.length > 0 ? cosineSimilarity(queryVec, chunk.embedding) : 0;
-    // e5 cosine scores sit in a narrow high band (~0.7-1.0); stretch to 0-1 so weights and threshold stay meaningful.
-    if (model === LOCAL_EMBEDDING_MODEL_ID) sem = Math.max(0, (sem - 0.7) / 0.3);
-    const lex = lexicalArabicScore(normalizedQuery, chunk.normalizedText);
-    const titleBonus = normalizeArabic(chunk.bookTitle).includes(normalizedQuery) ? 0.2 : 0;
-    const hb = headingBoost(normalizedQuery, chunk.headings, chunk.headingTexts);
-    const score = (queryVec.length > 0 ? sem * 0.65 + lex * 0.35 + titleBonus : lex + titleBonus) + hb.boost;
-    return { ...chunk, score, matchedHeading: hb.heading };
-  });
-
-  return scored
-    .filter((item) => item.score > 0.12)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, params.topK ?? 8);
+  // The ranking itself lives in librarySearch.ts (no Node, no I/O) so the on-device build ranks the
+  // same way; only the books and the query embedder differ per target.
+  return rankChunks<BookChunk>({ query: params.query, books, topK: params.topK, embedQuery: embedWithProvider });
 }
 
 export async function getBookPageContent(

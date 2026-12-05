@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { headingBoost, lexicalArabicScore, normalizeArabic } from '../libraryCore.ts';
+import { normalizeArabic } from '../libraryCore.ts';
+import { rankChunks } from '../librarySearch.ts';
 
 const SRC = path.join(process.cwd(), 'data', 'tenants', 'starter', 'indexes');
 const files = fs.readdirSync(SRC).filter((f) => f.endsWith('.json'));
@@ -25,22 +26,27 @@ interface SlimBook {
 
 const readBook = (dir: string, file: string) => JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8')) as SlimBook;
 
-/** The same scoring the engine does for lexical-only search, so the comparison is the real thing. */
-const rank = (book: SlimBook, query: string, normalizedTextOf: (c: SlimChunk) => string) => {
-  const q = normalizeArabic(query);
-  return book.chunks
-    .map((c) => {
-      const lex = lexicalArabicScore(q, normalizedTextOf(c));
-      const titleBonus = normalizeArabic(book.bookTitle).includes(q) ? 0.2 : 0;
-      const hb = headingBoost(q, c.headings, c.headingTexts);
-      return { id: c.chunkId, score: lex + titleBonus + hb.boost, heading: hb.heading };
-    })
-    .filter((r) => r.score > 0.12)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 5);
+/** The real ranking the engine and the device both use, with no embedder (lexical only). */
+const rank = async (book: SlimBook, query: string, normalizedTextOf: (c: SlimChunk) => string) => {
+  const chunks = book.chunks.map((c) => ({
+    chunkId: c.chunkId,
+    text: c.text,
+    normalizedText: normalizedTextOf(c),
+    bookTitle: book.bookTitle,
+    embedding: [] as number[],
+    headings: c.headings,
+    headingTexts: c.headingTexts,
+    bookId: book.bookId,
+    volumeNumber: 1,
+    fileUrl: '',
+    pdfPageNumber: 0,
+    printedPageNumber: null,
+  }));
+  const ranked = await rankChunks({ query, books: [{ bookId: book.bookId, bookTitle: book.bookTitle, category: 'عام', chunks }], topK: 5 });
+  return ranked.map((r) => ({ id: r.chunkId, score: r.score, heading: r.matchedHeading ?? null }));
 };
 
-test('the shipped starter bundle drops normalizedText and rebuilding it on the device gives identical text and identical search results', () => {
+test('the shipped starter bundle drops normalizedText and rebuilding it on the device gives identical text and identical search results', async () => {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-'));
   const built = spawnSync('node', ['scripts/buildStarterBundle.mjs', out], { encoding: 'utf8' });
   assert.equal(built.status, 0, `bundle build failed: ${built.stderr}`);
@@ -59,8 +65,8 @@ test('the shipped starter bundle drops normalizedText and rebuilding it on the d
     }
 
     for (const query of ['غزوة بدر', 'الهجرة إلى المدينة', 'الصدق والأمانة', 'أبو سفيان']) {
-      const before = rank(full, query, (c) => c.normalizedText ?? normalizeArabic(c.text));
-      const after = rank(slim, query, (c) => normalizeArabic(c.text));
+      const before = await rank(full, query, (c) => c.normalizedText ?? normalizeArabic(c.text));
+      const after = await rank(slim, query, (c) => normalizeArabic(c.text));
       assert.deepEqual(after, before, `${file}: search for "${query}" changed after dropping normalizedText`);
       assert.ok(before.length > 0, `${file}: query "${query}" finds something at all`);
     }

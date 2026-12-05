@@ -1,7 +1,9 @@
 import path from 'node:path';
+import { LOCAL_MODEL_ID } from './librarySearch.ts';
 
 // Local, free, open-source embeddings: multilingual-e5-small (MIT) via transformers.js (Apache-2.0).
-export const LOCAL_EMBEDDING_MODEL_ID = 'local-e5-small';
+// The id itself lives in librarySearch.ts (browser-safe) so the on-device ranking uses the same value.
+export const LOCAL_EMBEDDING_MODEL_ID = LOCAL_MODEL_ID;
 const HF_MODEL = process.env.LOCAL_EMBEDDING_HF_MODEL?.trim() || 'Xenova/multilingual-e5-small';
 
 type Extractor = (

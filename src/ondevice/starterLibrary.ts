@@ -4,8 +4,9 @@
  * resumable: a book already in IndexedDB is never redone, so closing the app mid-way only loses the
  * book being written.
  */
-import { headingBoost, lexicalArabicScore, normalizeArabic } from '../../server/libraryCore.ts';
-import type { BookIndexFile } from '../../server/libraryStore.ts';
+import { normalizeArabic } from '../../server/libraryCore.ts';
+import { rankChunks } from '../../server/librarySearch.ts';
+import type { BookChunk, BookIndexFile } from '../../server/libraryStore.ts';
 import { IndexedDbBookIndexStorage } from './indexedDbStorage';
 
 export const STARTER_OWNER = 'starter';
@@ -85,40 +86,36 @@ export interface LocalHit {
   matchedHeading: string | null;
 }
 
-/** Lexical search over what is on the device (starter books plus the user's own). No network, no model. */
+/**
+ * Lexical search over what is on the device (starter books plus the user's own). No network, no model.
+ * Ranking is the same code the server uses (server/librarySearch.ts), just without a query embedder.
+ */
 export async function localSearch(query: string, ownerId: string, category?: string, topK = 8): Promise<LocalHit[]> {
   await ensureStarterIndexed();
   const own = await store().listTenantIndexes(ownerId);
   const books = [...own, ...(ownerId === STARTER_OWNER ? [] : await store().listTenantIndexes(STARTER_OWNER))].filter(
     (b) => !category || category === 'الكل' || b.category === category
   );
-  const q = normalizeArabic(query);
-  if (!q) return [];
-  return books
-    .flatMap((book) =>
-      book.chunks.map((chunk) => {
-        const lex = lexicalArabicScore(q, chunk.normalizedText);
-        const titleBonus = normalizeArabic(book.bookTitle).includes(q) ? 0.2 : 0;
-        const hb = headingBoost(q, chunk.headings, chunk.headingTexts);
-        return {
-          bookId: book.bookId,
-          bookTitle: book.bookTitle,
-          chunkId: chunk.chunkId,
-          text: chunk.text,
-          author: book.author,
-          category: book.category,
-          edition: book.edition,
-          volumeNumber: chunk.volumeNumber,
-          fileUrl: chunk.fileUrl,
-          pdfPageNumber: chunk.pdfPageNumber,
-          printedPageNumber: chunk.printedPageNumber,
-          section: chunk.section ?? null,
-          score: lex + titleBonus + hb.boost,
-          matchedHeading: hb.heading,
-        };
-      })
-    )
-    .filter((hit) => hit.score > 0.12)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, topK);
+  if (books.length === 0) return [];
+  const ranked = await rankChunks<BookChunk>({ query, books, topK });
+  const byId = new Map(books.map((b) => [b.bookId, b]));
+  return ranked.map((chunk) => {
+    const book = byId.get(chunk.bookId);
+    return {
+      bookId: chunk.bookId,
+      bookTitle: chunk.bookTitle,
+      chunkId: chunk.chunkId,
+      text: chunk.text,
+      author: book?.author ?? '',
+      category: book?.category ?? '',
+      edition: book?.edition ?? '',
+      volumeNumber: chunk.volumeNumber,
+      fileUrl: chunk.fileUrl,
+      pdfPageNumber: chunk.pdfPageNumber,
+      printedPageNumber: chunk.printedPageNumber,
+      section: chunk.section ?? null,
+      score: chunk.score,
+      matchedHeading: chunk.matchedHeading ?? null,
+    };
+  });
 }
