@@ -330,3 +330,17 @@ saved reading place in السيرة النبوية was never offered. It now has
 Reader rows and the page indicator carry test ids (`lib-book-row`, `sp-page-indicator`) so this stays checkable.
 
 Gates: tsc clean, eslint clean, 323/323 tests.
+
+## 2026-12-05 15:30 — summary test cases from the mandate (item 20.5), and one real fix
+
+`server/__tests__/summaryCases.test.ts` walks the owner's 20.5 list: whole book, one chapter, several chapters, a
+page range, a range with nothing in it, incomplete text, an illustrated book with no extractable text, pages
+without printed numbers, conflicting references on the same page, and absence of evidence. Nine cases, all pure
+functions, no network and no cost.
+
+The absence-of-evidence case found a real defect: a reader asking about something the book never mentions got a
+summary anyway, ranked on function words like «إلى» that sit in almost every sentence. The engine now returns an
+empty summary when no sentence in the book carries a topic word (`FOCUS_STOPWORDS` keeps those function words out
+of the topic). Nothing is invented either way; this only stops unrelated lines from standing in for an answer.
+
+Gates: tsc clean, eslint clean, 332/332 tests. Pushed with the rest: dev/v6.3.

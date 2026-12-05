@@ -10,6 +10,13 @@
  */
 import { normalizeArabic } from './libraryCore.ts';
 
+/** Arabic function words that say nothing about a topic; ignored when a reader asks about something specific. */
+const FOCUS_STOPWORDS = new Set([
+  'الي', 'علي', 'في', 'عن', 'من', 'مع', 'هذا', 'هذه', 'ذلك', 'تلك', 'التي', 'الذي', 'الذين',
+  'كان', 'كانت', 'قال', 'قالت', 'ثم', 'بعد', 'قبل', 'بين', 'كل', 'بعض', 'ما', 'لا', 'ان', 'انه',
+  'انها', 'او', 'اي', 'حتي', 'عند', 'عندما', 'حيث', 'كما', 'لكن', 'هو', 'هي', 'هم', 'نحن',
+]);
+
 export interface SummarySource {
   chunkId: string;
   text: string;
@@ -170,7 +177,15 @@ export function summariseExtractive(sources: SummarySource[], options: SummaryOp
   const total = candidates.length;
   const idf = (term: string) => Math.log(1 + total / (1 + (df.get(term) ?? 0)));
 
-  const focusTerms = new Set(focus.split(' ').filter((w) => w.length >= 3));
+  // Function words carry no topic. Without this, a question about something the book never mentions still
+  // "matches" on a word like إلى that sits in almost every sentence, and the empty answer below never triggers.
+  const focusTerms = new Set(focus.split(' ').filter((w) => w.length >= 3 && !FOCUS_STOPWORDS.has(w)));
+  // Mandate 20.5, "absence of evidence": when the reader asks about a topic, and not one sentence in the book
+  // carries a word from it, the honest answer is an empty summary. Ranking unrelated sentences would look like
+  // the book answered the question when it did not.
+  if (focusTerms.size > 0 && !candidates.some((c) => [...c.tokens.keys()].some((t) => focusTerms.has(t)))) {
+    return { method: 'extractive-tfidf', lines: [], pagesUsed: [], truncated: false, considered: candidates.length };
+  }
   for (const c of candidates) {
     let score = 0;
     for (const [term, count] of c.tokens) {
