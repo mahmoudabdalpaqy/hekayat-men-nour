@@ -176,3 +176,28 @@ Remaining work, in this order (19 items, was 20):
 17. 21 general migration runner (version, verification, log, resume, rollback).
 18. 24 final acceptance criteria + 25 final report.
 19. The Windows delivery: a complete build that installs itself on a clean machine (the delivery point).
+
+## 2026-12-05 13:35 — extractive summary shipped to the UI (item 7 first stage)
+
+Main relayed the user's decision (13:12): summaries are two-stage. Stage 1 is an extractive engine now (offline,
+zero cost); stage 2 is an optional local Ollama improvement later with automatic fallback. Every sentence in a
+summary must exist in the book with its page, so «ده منين؟» reaches the exact place.
+
+Done and proven in real headless Chrome against the built app (demo server, starter library book):
+- `server/extractiveSummary.ts`: sentence split, TF-IDF ranking, optional topic focus, fromPage/toPage,
+  maxSentences/maxChars/maxSentenceChars, dedupe, reading order. Each line keeps verbatim text, chunkId,
+  PDF page, printed page, section, char offsets. `looksLikeVerseOrNoise()` drops verse lines (two or more
+  `% $ * |` markers), symbol-heavy OCR debris and fragments under four words; lines over 400 chars are skipped.
+- `POST /api/library/book/:bookId/summarize` under `ZERO_COST_LOCKED` returns the extractive summary with
+  `aiGenerated:false` and `usage 0` instead of 403. The model path stays for a future local model.
+- `LibraryView`: the summary button is always visible; each line shows the PDF page and printed page and a
+  «فتح الصفحة الأصلية» button that opens the reader on that page; the note says no model wrote the text.
+- Browser evidence: 7 lines each with an open-page button; opening the first line's page landed the reader on
+  «رقم صفحة الملف (PDF): 185 / 1597 · الصفحة المطبوعة: 278».
+- Tests: 13 extractive tests, the route test, and the shelf guard updated (lock stays on, no external provider
+  allowed, unknown book 404, bad id 400) instead of being deleted.
+
+Commit `c20bfc7` on `dev/v6.3`, 23 commits above `97099e5`. Secret scan of the whole diff: clean.
+
+Next: push `dev/v6.3` with the one-token routine (scheduled wake), then the search-in-the-UI check, then the
+remaining program items and the self-installing Windows delivery build.
