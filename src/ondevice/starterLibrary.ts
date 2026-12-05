@@ -15,9 +15,15 @@ const BASE = '/starter/';
 interface ManifestEntry {
   file: string;
   bookId: string;
-  bookTitle: string;
+  title: string;
   author: string;
   category: string;
+  edition: string;
+  totalPages: number;
+  ready: boolean;
+  sourceName: string;
+  sourceUrl: string;
+  licence: string;
   chunks: number;
 }
 
@@ -63,10 +69,22 @@ export function ensureStarterIndexed(): Promise<void> {
   return indexing;
 }
 
-export async function starterBooks(): Promise<Array<{ id: string; title: string; author: string; category: string; ready: boolean }>> {
+/** The same shape the server's /api/library/starter returns, so the UI renders identically. */
+export async function starterBooks() {
   await ensureStarterIndexed();
-  const books = await store().listTenantIndexes(STARTER_OWNER);
-  return books.map((b) => ({ id: b.bookId, title: b.bookTitle, author: b.author, category: b.category, ready: true }));
+  const indexed = new Set((await store().listTenantIndexes(STARTER_OWNER)).map((b) => b.bookId));
+  return (await manifest()).map((m) => ({
+    bookId: m.bookId,
+    title: m.title,
+    author: m.author,
+    category: m.category,
+    edition: m.edition,
+    totalPages: m.totalPages,
+    ready: indexed.has(m.bookId),
+    sourceName: m.sourceName,
+    sourceUrl: m.sourceUrl,
+    licence: m.licence,
+  }));
 }
 
 /** One page of one book, straight from the on-device index. */

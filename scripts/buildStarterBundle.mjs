@@ -7,12 +7,18 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 
 const SRC = 'data/tenants/starter/indexes';
+const META = 'data/starter/manifest.json';
 const OUT = process.argv[2] ?? 'public/starter';
 fs.mkdirSync(OUT, { recursive: true });
 
 const KEEP = new Set(['chunkId', 'pdfPageNumber', 'printedPageNumber', 'text', 'headings', 'headingTexts', 'section']);
 let raw = 0, gz = 0, books = 0, chunks = 0;
 const manifest = [];
+// title, author, source and licence come from the same manifest the server uses, so the device shows
+// exactly what the desktop shows.
+const meta = new Map(
+  (JSON.parse(fs.readFileSync(META, 'utf8'))).map((m) => [m.id, m])
+);
 
 for (const file of fs.readdirSync(SRC).filter((f) => f.endsWith('.json'))) {
   const full = JSON.parse(fs.readFileSync(path.join(SRC, file), 'utf8'));
@@ -33,7 +39,21 @@ for (const file of fs.readdirSync(SRC).filter((f) => f.endsWith('.json'))) {
   fs.writeFileSync(path.join(OUT, file), body);
   raw += Buffer.byteLength(body);
   gz += compressed.length;
-  manifest.push({ file, bookId: slim.bookId, bookTitle: slim.bookTitle, author: slim.author, category: slim.category, chunks: slim.chunks.length });
+  const m = meta.get(slim.bookId);
+  manifest.push({
+    file,
+    bookId: slim.bookId,
+    title: m?.title ?? slim.bookTitle,
+    author: m?.author ?? slim.author,
+    category: m?.category ?? slim.category,
+    edition: m?.edition ?? slim.edition,
+    totalPages: slim.totalPages ?? m?.pages ?? 0,
+    ready: true,
+    sourceName: 'OpenITI',
+    sourceUrl: m?.source ?? '',
+    licence: m?.licence ?? '',
+    chunks: slim.chunks.length,
+  });
   books += 1;
   chunks += slim.chunks.length;
 }
