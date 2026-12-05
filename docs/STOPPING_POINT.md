@@ -221,3 +221,29 @@ account while `useAuth` may hold nothing).
 Next step (one run, decisive): log `searchQuery` and `user` at the top of `handleSearch`, rebuild, read the
 browser console through CDP, then fix the real cause (bind the box to `searchQuery` or use the same account
 source the rest of the screen uses) and re-run the same three checks with results rendered as evidence.
+
+## 2026-12-05 13:50 — the search "bug" was a wrong expectation, and a real gap behind it
+
+Instrumented `handleSearch` (temporary `console.log` of the query and the user, read back through CDP) and ran
+the built app in headless Chrome:
+
+```
+[search-debug] {"q":"غزوة بدر","hasUser":true,"uid":"demo-user"}
+```
+
+So the guard passes and the handler runs. There is no `POST /api/library/search` because in the standalone build
+`authFetch` answers that endpoint on the device first (`src/lib/apiClient.ts` -> `localApiResponse`,
+`src/ondevice/localApi.ts`, active only when `VITE_STANDALONE=1`). The missing request was expected behaviour,
+not a defect: in a server build the same call goes to the server.
+
+The real finding: with the starter library shipped (`dist-standalone/starter`, 6.1 MB, three OpenITI books), a
+search for «غزوة بدر» returns zero results, even after waiting 30 s for the on-device index, and the screen says
+nothing at all: no results, no "nothing found" note, no error. `localSearch`
+(`src/ondevice/starterLibrary.ts:159`) is supposed to search the device's own books plus the starter books
+(`STARTER_OWNER`), so either the starter index is not being built in this build or the ranking returns nothing
+for that query.
+
+Next run: (1) read the on-device index state in the browser (IndexedDB `listTenantIndexes` for `STARTER_OWNER`)
+and find why the starter books are not searchable; (2) show an explicit "nothing found" line when a search ran
+and returned no hits, so the user is never left with silence; (3) re-run the browser check and capture the
+passage/book/volume/page for a hit as evidence.
