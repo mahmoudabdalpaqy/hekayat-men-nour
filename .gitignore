@@ -27,3 +27,4 @@ release
 
 # starter library bundle: generated at build time (npm run build:starter), never committed
 public/starter/
+data/schema-state.json
