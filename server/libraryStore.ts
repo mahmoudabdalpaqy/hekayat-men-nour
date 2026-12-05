@@ -10,6 +10,26 @@ import {
   isValidSafeTenantId,
 } from './tenantRegistry.ts';
 import { getBookIndexStorage, getBookFileStorage } from './bookStorage.ts';
+import {
+  cosineSimilarity,
+  detectPrintedPageFromText,
+  groupParagraphs,
+  headingBoost,
+  headingCandidates,
+  lexicalArabicScore,
+  normalizeArabic,
+  pdfItemsToLines,
+  splitIntoChunks,
+} from './libraryCore.ts';
+
+export {
+  groupParagraphs,
+  headingBoost,
+  headingCandidates,
+  lexicalArabicScore,
+  normalizeArabic,
+  pdfItemsToLines,
+} from './libraryCore.ts';
 
 export const STARTER_OWNER_ID = 'starter';
 export const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.resolve(process.cwd(), 'data');
@@ -77,112 +97,15 @@ async function embedWithProvider(
   return model === LOCAL_EMBEDDING_MODEL_ID ? embedLocal(texts, kind) : embedTexts(texts);
 }
 
-export function normalizeArabic(input: string): string {
-  return input
-    .replace(/[\u064B-\u065F\u0670]/g, '')
-    .replace(/[أإآٱ]/g, 'ا')
-    .replace(/ى/g, 'ي')
-    .replace(/ة/g, 'ه')
-    .replace(/ؤ/g, 'و')
-    .replace(/ئ/g, 'ي')
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase();
-}
-
-function detectPrintedPageFromText(pageText: string): string | null {
-  const lines = pageText
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
-  if (lines.length === 0) return null;
-
-  const candidates = [lines[0], lines[lines.length - 1]];
-  for (const line of candidates) {
-    const match = line.match(/^(?:ص\s*[:.]?\s*|صفحة\s*[:.]?\s*|\(?)\s*([0-9\u0660-\u0669]{1,5})\s*\)?$/);
-    if (match) {
-      return match[1];
-    }
-  }
-  return null;
-}
-
 export const INDEX_VERSION = 4;
 
 /** A line that could be a chapter title: 2 to 7 words, at most 45 chars, no digits or poetry/markup marks. Wrapped line fragments also match, so the ranking only trusts a heading the query covers (see headingBoost). */
-export function headingCandidates(pageText: string): Array<{ norm: string; text: string }> {
-  const out: Array<{ norm: string; text: string }> = [];
-  for (const raw of pageText.split('\n')) {
-    const line = raw.trim();
-    if (line.length < 4 || line.length > 45 || /[\d%@$#:]/.test(line)) continue;
-    const words = line.split(/\s+/).length;
-    if (words < 2 || words > 7) continue;
-    out.push({ norm: normalizeArabic(line), text: line });
-  }
-  return out;
-}
 
 /** +0.5 when the query phrase makes up at least half of a short title-like line in the chunk. Returns the matched heading. */
-export function headingBoost(normalizedQuery: string, headings: string[] | undefined, headingTexts?: string[]): { boost: number; heading: string | null } {
-  const q = normalizedQuery.trim();
-  if (!headings || q.length < 4) return { boost: 0, heading: null };
-  for (let i = 0; i < headings.length; i++) {
-    const h = headings[i];
-    if (h.includes(q) && q.length / h.length >= 0.5) return { boost: 0.5, heading: headingTexts?.[i] ?? h };
-  }
-  return { boost: 0, heading: null };
-}
 
 /** Groups paragraphs into blocks of about maxChars, KEEPING the line breaks (so headings stay on their own line). An over-long paragraph is cut by splitIntoChunks. */
-export function groupParagraphs(raw: string, maxChars: number): string[] {
-  const blocks: string[] = [];
-  let cur = '';
-  for (const para of raw.split(/\n+/).map((x) => x.trim()).filter(Boolean)) {
-    const pieces = para.length > maxChars ? splitIntoChunks(para, maxChars) : [para];
-    for (const piece of pieces) {
-      if (cur && cur.length + piece.length + 1 > maxChars) { blocks.push(cur); cur = ''; }
-      cur = cur ? `${cur}\n${piece}` : piece;
-    }
-  }
-  if (cur) blocks.push(cur);
-  return blocks;
-}
 
 /** Rebuilds text lines from pdf.js items: a new line when the y position moves or the item ends a line. */
-export function pdfItemsToLines(items: Array<{ str?: string; hasEOL?: boolean; transform?: number[] }>): string {
-  const lines: string[] = [];
-  let cur: string[] = [];
-  let lastY: number | null = null;
-  for (const it of items) {
-    const y = it.transform?.[5] ?? null;
-    if (cur.length > 0 && lastY !== null && y !== null && Math.abs(y - lastY) > 2) { lines.push(cur.join(' ')); cur = []; }
-    if (it.str) cur.push(it.str);
-    if (y !== null) lastY = y;
-    if (it.hasEOL && cur.length > 0) { lines.push(cur.join(' ')); cur = []; }
-  }
-  if (cur.length > 0) lines.push(cur.join(' '));
-  return lines.join('\n');
-}
-
-function splitIntoChunks(text: string, maxChars = 1400): string[] {
-  const clean = text.replace(/\s+/g, ' ').trim();
-  if (!clean) return [];
-  if (clean.length <= maxChars) return [clean];
-
-  const chunks: string[] = [];
-  let start = 0;
-  while (start < clean.length) {
-    let end = Math.min(clean.length, start + maxChars);
-    if (end < clean.length) {
-      const lastSpace = clean.lastIndexOf(' ', end);
-      if (lastSpace > start + 400) end = lastSpace;
-    }
-    chunks.push(clean.slice(start, end).trim());
-    start = end;
-  }
-  return chunks.filter(Boolean);
-}
 
 async function extractPdfPages(
   buffer: Buffer
@@ -381,37 +304,6 @@ export async function indexUploadedBook(params: {
     ocrUsed,
     usage,
   };
-}
-
-function cosineSimilarity(a: number[], b: number[]): number {
-  if (a.length === 0 || b.length === 0 || a.length !== b.length) return 0;
-  let dot = 0;
-  let normA = 0;
-  let normB = 0;
-  for (let i = 0; i < a.length; i++) {
-    dot += a[i] * b[i];
-    normA += a[i] * a[i];
-    normB += b[i] * b[i];
-  }
-  const denom = Math.sqrt(normA) * Math.sqrt(normB);
-  return denom === 0 ? 0 : dot / denom;
-}
-
-const ARABIC_STOPWORDS = new Set(
-  ['في', 'من', 'ما', 'مع', 'على', 'عن', 'الى', 'الي', 'هذا', 'هذه', 'ذلك', 'تلك', 'التي', 'الذي', 'كان', 'كانت', 'ان', 'او', 'ثم', 'قد', 'لا', 'هو', 'هي', 'كيف', 'ماذا', 'لماذا', 'هل', 'عند', 'بعد', 'قبل', 'بين', 'كل', 'لم', 'لن', 'و']
-);
-
-export function lexicalArabicScore(normalizedQuery: string, normalizedDoc: string): number {
-  const docTokens = new Set(normalizedDoc.split(' '));
-  const queryTerms = normalizedQuery.split(' ').filter((w) => w.length >= 2 && !ARABIC_STOPWORDS.has(w));
-  if (queryTerms.length === 0) return 0;
-  let hits = 0;
-  for (const term of queryTerms) {
-    // whole-word match, or a match after one attached Arabic prefix (ال / و / ب / ل / ف / ك); never a bare substring
-    if (docTokens.has(term) || docTokens.has(`ال${term}`) || [...'وبلفك'].some((p) => docTokens.has(p + term))) hits += 1;
-  }
-  const phraseBonus = queryTerms.length > 1 && (normalizedDoc.includes(normalizedQuery) || normalizedDoc.includes(queryTerms.join(" "))) ? 0.35 : 0;
-  return hits / queryTerms.length + phraseBonus;
 }
 
 /**

@@ -52,9 +52,23 @@ environment only, so a build without the secrets stays unsigned.
 Open: a GitHub secret cannot be read back, so the owner needs a durable copy of the keystore he controls.
 Losing it means never being able to update the installed app.
 
+## On-device port progress
+
+- Step 1 (done, commit `e43a2df`): `BookIndexStorage`/`BookFileStorage` are async (`Promise` returns,
+  `Uint8Array` bytes) and the fs adapters use `fs/promises`; every caller in `libraryStore.ts`, `app.ts`
+  and `starterLibrary.ts` awaits. A test caught a real bug here: the reindex wrote the final index
+  without awaiting.
+- Step 2 (done): the pure part of the library engine moved to `server/libraryCore.ts` - Arabic
+  normalisation, heading detection and boost, paragraph grouping, pdf.js line rebuilding, chunking,
+  cosine similarity and the lexical score. It imports nothing (no `node:fs`, no `node:path`, no
+  `Buffer`), so the same code can run in the browser/phone bundle. `libraryStore.ts` re-exports it, so
+  every existing import keeps working. A guard test (`libraryCore.pure.test.ts`) fails if a Node import
+  ever creeps back in.
+
 ## Next steps, in order
 
-1. Install the signed APK on the owner's phone and report what actually works there.
-2. Async storage seam: `BookIndexStorage`/`BookFileStorage` are synchronous and use Node `Buffer`; an
-   IndexedDB adapter cannot implement them as they are. Port in small steps, full test suite after each.
+1. Install the signed APK on the owner's phone and report what actually works there. (Done: it installs
+   and the home screen renders; the library is empty until books are added.)
+2. Port the remaining Node-only pieces of indexing behind the seam: PDF/DOCX text extraction and the
+   `.partial` side file in `reindexTenantEmbeddings`, so a browser adapter can implement them.
 3. Re-measure local AI on the real device; keep it "detection and recommendation" until measured.
