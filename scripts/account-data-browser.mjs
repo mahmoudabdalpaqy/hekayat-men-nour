@@ -1,4 +1,4 @@
-// Real Chrome: type a draft, export my data, delete my account (demo user, demo server on :3120), reload: draft gone. Delete is disabled until the exact phrase is typed.
+// Real Chrome: type a draft, export my data, delete my account (demo user, NON-ADMIN: run the demo server with DEMO_NOT_ADMIN=1, port 3120). Delete is disabled until the exact phrase is typed. It does NOT re-check afterwards that the draft is gone.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
