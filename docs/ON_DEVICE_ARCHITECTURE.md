@@ -34,6 +34,18 @@ Cannot be free or cannot work without internet:
 - Phone-to-PC sync: none without a server. Manual file export/import only.
 - Distribution: APK from GitHub Actions artifact/Releases (free), sideload. No Play Store (fee).
 
+## Measured so far (2026-12-05)
+
+- The bundled standalone build (`dist-standalone`) renders the whole app shell with **no server at all**:
+  served statically, the landing page and then the dashboard render in real headless Chrome, and the only
+  requests that fail are `GET /api/auth/session` and `GET /api/library/starter` (both 404). Nothing else
+  in the first screen needs a server. Reproduce: `node scripts/standalone-gap-browser.mjs`.
+- The storage seams are portable: IndexedDB adapters implement both of them, the engine indexes, searches
+  and re-embeds a book with `dataDir` pointed at a path that does not exist, and the adapters pass the same
+  behaviour checks in real Chrome (`node scripts/ondevice-storage-browser.mjs`).
+- Not measured yet: any of this on the owner's phone; large-PDF limits; embedding speed on the phone;
+  WebView behaviour of the IndexedDB adapters (Chrome proves the adapter, not the WebView).
+
 ## Order of work (each step proven in real headless Chrome; phone/PC parts marked unproven)
 1. Switch Capacitor to a bundled web build; remove the URL requirement. Prove with `cap sync` and a Chrome run of the bundle.
 2. Client-side adapters: IndexedDB BookIndexStorage + BookFileStorage; run the existing seam tests against them.
