@@ -631,3 +631,10 @@ Plain-Arabic status page for Mahmoud: `docs/حالة_التطبيق_ببساطة
 ## 20:22 - Release for a800538
 Run 47552134111: build success, clean-install-test success. Tag win-6.3.0 = a800538a2bcf32195ddbba941c768a027ef388fe, asset
 231,212,165 bytes, sha256 27e7816de785694aa705e24d7367b14f50e1cd1f5ec4af2395a7ff349f69bd85 (re-downloaded, matched the release notes).
+
+## 20:30 - Migration safety (mandate 21)
+`server/schemaMigrations.ts` extended: verifyBefore, destructive-needs-backup, hash-verified backup, verifyAfter, rollback to
+exact old bytes, `migration-log.json`. Tests: schemaMigrations 13/13 (new: precheck stops all, destructive refused without
+backup, backup holds old bytes, mid-way throw rolled back and retried, verifyAfter catches bad data, backup path outside
+data folder refused). tsc clean. Real data not touched: the only shipped migration (v1) writes nothing.
+Account-data browser script: several probes returned undefined, so delete is not re-proven in a browser (see audit).

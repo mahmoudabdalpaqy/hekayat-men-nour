@@ -23,7 +23,7 @@ Method: I read the mandate sections 7 to 24 and searched the repo for each featu
   - The panel is display-only; it cannot change the lock or any setting.
 - 17 account deletion and personal data export: routes exist (GET /api/account/export, DELETE /api/account with typed confirmation, admin not deletable) and are unit-tested; academy results are now part of both. Not re-proven in a browser in this stretch.
 - 20.4-20.7: tests for missing model, failed model download, out-of-memory, summaries, video interruption/resume do not exist because those features do not.
-- 21 migration framework with version, description, verification, result log, resume, rollback: migration.ts exists for the registry/Firestore move. A general versioned-schema runner with rollback is not built.
+- 21 migration framework: STALE LINE, corrected 2026-12-05 20:30 (checked with `grep -rn runMigrations`, `server/schemaMigrations.ts`, wired in server.ts). Numbered migrations, once-only, ordered, downgrade refused, failed step retried next start were already there (commit f4208a8). Added 20:30: verifyBefore (whole run refused before anything is touched), destructive steps refused without backupPaths, hash-verified backup under data/backups/, verifyAfter, automatic rollback to the exact old bytes (also removes files the step created), `migration-log.json` result log. 13 unit tests incl. kill-midway rollback and retry. Only migration shipped today (v1) changes no bytes, so none of this has touched real user data.
 
 ## Exists, and I have proven working this program
 Storage atomicity and upload kill-safety, drafts (server, client, UI, conflicts, two tabs, idle tab, history), clear-all-data restore, quotas and rate limits, single-instance lock, Gemini zero-cost lock, cited-passage search with headings, embeddings with resume, starter library with licence, media secret.
@@ -55,3 +55,5 @@ Checked against code at be47077. Each is deferred, with the reason; none is hidd
 - AI question generation. DEFERRED; Gemini stays locked, no paid/external service.
 - Contributions list in admin. DEFERRED; no such concept in the app.
 - Real Firebase rules deployment: NOT done, needs Mahmoud's approval. Emulator only.
+
+- 2026-12-05 20:30: `scripts/account-data-browser.mjs` was re-run against the current build. Export click and message worked, but the probes for the delete-phrase field printed `undefined` (selectors out of date or panel changed), so the browser proof of delete is NOT re-established. Unit tests (`accountData.test.ts`) still cover both routes. Open: fix that script, then re-run.

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { MIGRATIONS, readSchemaState, runMigrations, SchemaError, type SchemaMigration } from '../schemaMigrations.ts';
+import { MIGRATIONS, readMigrationLog, readSchemaState, runMigrations, SchemaError, type SchemaMigration } from '../schemaMigrations.ts';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'mig-'));
 const mk = (version: number, description: string, run: () => void = () => undefined): SchemaMigration => ({ version, description, affects: ['test'], run });
@@ -76,4 +76,64 @@ test('21 a gap in the numbering is refused instead of skipping a step', async ()
   const dir = tmp();
   await assert.rejects(() => runMigrations({ dataDir: dir, migrations: [mk(1, 'الأولى'), mk(3, 'الثالثة')] }), (e: unknown) => e instanceof SchemaError && e.code === 'GAP');
   assert.equal(readSchemaState(dir).version, 0);
+});
+
+const put = (dir: string, rel: string, text: string) => { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); };
+const get = (dir: string, rel: string) => fs.readFileSync(path.join(dir, rel), 'utf8');
+
+test('21 a failing precheck stops everything before any data is touched, and is logged', async () => {
+  const dir = tmp(); put(dir, 'data/a.json', 'A');
+  let ran = 0;
+  const list: SchemaMigration[] = [mk(1, 'الأولى', () => { ran++; }), { ...mk(2, 'الثانية', () => { ran++; }), verifyBefore: () => ['الملف ناقص'] }];
+  await assert.rejects(runMigrations({ dataDir: dir, migrations: list }), (e: unknown) => e instanceof SchemaError && e.code === 'PRECHECK');
+  assert.equal(ran, 0, 'not even step 1 ran');
+  assert.equal(readSchemaState(dir).version, 0);
+  assert.equal(readMigrationLog(dir).at(-1)?.outcome, 'precheck_failed');
+});
+
+test('21 a destructive step with no backup paths is refused', async () => {
+  const dir = tmp(); let ran = false;
+  await assert.rejects(runMigrations({ dataDir: dir, migrations: [{ ...mk(1, 'تحذف شيئاً', () => { ran = true; }), destructive: true }] }), (e: unknown) => e instanceof SchemaError && e.code === 'NO_BACKUP');
+  assert.equal(ran, false);
+  assert.equal(readMigrationLog(dir).at(-1)?.outcome, 'refused_no_backup');
+});
+
+test('21 a destructive step runs with a hash-verified backup and logs it', async () => {
+  const dir = tmp(); put(dir, 'tenants/u1/books.json', '{"n":1}'); put(dir, 'tenants/u1/sub/x.txt', 'x');
+  const m: SchemaMigration = { ...mk(1, 'تعيد كتابة الكتب', () => put(dir, 'tenants/u1/books.json', '{"n":2}')), destructive: true, backupPaths: ['tenants/u1'] };
+  const r = await runMigrations({ dataDir: dir, migrations: [m] });
+  assert.equal(r.toVersion, 1);
+  const entry = readMigrationLog(dir).at(-1)!;
+  assert.equal(entry.outcome, 'applied');
+  assert.equal(fs.readFileSync(path.join(entry.backup!, 'tenants/u1/books.json'), 'utf8'), '{"n":1}', 'the backup holds the OLD bytes');
+  assert.equal(get(dir, 'tenants/u1/books.json'), '{"n":2}');
+});
+
+test('21 a step that throws midway is rolled back to the exact old bytes, not recorded, and retried next start', async () => {
+  const dir = tmp(); put(dir, 'tenants/u1/books.json', 'OLD'); put(dir, 'tenants/u1/keep.txt', 'keep');
+  let fail = true;
+  const m: SchemaMigration = { ...mk(1, 'تفشل في المنتصف', () => { fs.rmSync(path.join(dir, 'tenants/u1/keep.txt')); put(dir, 'tenants/u1/books.json', 'HALF'); put(dir, 'tenants/u1/new.txt', 'n'); if (fail) throw new Error('انقطع'); }), destructive: true, backupPaths: ['tenants/u1'] };
+  await assert.rejects(runMigrations({ dataDir: dir, migrations: [m] }), (e: unknown) => e instanceof SchemaError && e.code === 'FAILED');
+  assert.equal(get(dir, 'tenants/u1/books.json'), 'OLD');
+  assert.equal(get(dir, 'tenants/u1/keep.txt'), 'keep');
+  assert.equal(fs.existsSync(path.join(dir, 'tenants/u1/new.txt')), false, 'a file the step created is gone too');
+  assert.equal(readSchemaState(dir).version, 0, 'not recorded as applied');
+  assert.equal(readMigrationLog(dir).at(-1)?.outcome, 'failed_rolled_back');
+  fail = false;
+  const r = await runMigrations({ dataDir: dir, migrations: [m] });
+  assert.equal(r.toVersion, 1, 'resumed on the next start');
+});
+
+test('21 a step that does not throw but leaves bad data is caught by verifyAfter and rolled back', async () => {
+  const dir = tmp(); put(dir, 'tenants/u1/books.json', 'OLD');
+  const m: SchemaMigration = { ...mk(1, 'تكتب بيانات فاسدة', () => put(dir, 'tenants/u1/books.json', 'CORRUPT')), backupPaths: ['tenants/u1'], verifyAfter: () => (get(dir, 'tenants/u1/books.json') === 'CORRUPT' ? ['كتب فاسد'] : []) };
+  await assert.rejects(runMigrations({ dataDir: dir, migrations: [m] }), /كتب فاسد/);
+  assert.equal(get(dir, 'tenants/u1/books.json'), 'OLD');
+  assert.equal(readSchemaState(dir).version, 0);
+});
+
+test('21 backup paths cannot point outside the data folder', async () => {
+  const dir = tmp();
+  const m: SchemaMigration = { ...mk(1, 'مسار خارجي'), backupPaths: ['../outside'] };
+  await assert.rejects(runMigrations({ dataDir: dir, migrations: [m] }), (e: unknown) => e instanceof SchemaError && e.code === 'NO_BACKUP');
 });
