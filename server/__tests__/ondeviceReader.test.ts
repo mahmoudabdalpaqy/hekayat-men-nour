@@ -46,6 +46,12 @@ test('a starter book page and its chapter index come back from the on-device bun
     assert.ok((sections?.sections.length ?? 0) > 0, 'the book has detected chapters');
 
     assert.equal(await bookPage('does-not-exist', 1, 'demo-user'), null, 'an unknown book is null, not a crash');
+
+    // deleting: the user's own book goes, a starter book is refused, an unknown id is not-found
+    const { deleteBook } = await import('../../src/ondevice/starterLibrary.ts');
+    assert.deepEqual(await deleteBook('does-not-exist', 'demo-user'), { deleted: false, reason: 'not-found' });
+    assert.deepEqual(await deleteBook(first.bookId, 'demo-user'), { deleted: false, reason: 'starter' });
+    assert.ok(await bookPage(first.bookId, 1, 'demo-user'), 'the starter book is still readable after the refused delete');
   } finally {
     globalThis.fetch = realFetch;
     const { IndexedDbBookIndexStorage: S } = await import('../../src/ondevice/indexedDbStorage.ts');

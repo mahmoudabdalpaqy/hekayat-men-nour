@@ -6,7 +6,7 @@
  * pretends to be the server's authority - role stays a local owner role, and a real multi-user
  * deployment keeps using the server session.
  */
-import { bookPage, bookSections, localSearch, starterBooks } from './starterLibrary';
+import { bookPage, bookSections, deleteBook, localSearch, starterBooks } from './starterLibrary';
 
 const STANDALONE = import.meta.env.VITE_STANDALONE === '1';
 /** The one local profile on this device (src/demo/auth.ts, standalone build). */
@@ -39,6 +39,14 @@ export async function localApiResponse(input: RequestInfo | URL, method = 'GET',
       aiGenerated: false,
       localDevice: true,
     });
+  }
+
+  const deleteMatch = /^\/api\/library\/book\/([^/]+)$/.exec(path);
+  if (method === 'DELETE' && deleteMatch) {
+    const result = await deleteBook(decodeURIComponent(deleteMatch[1]), LOCAL_OWNER);
+    if (result.deleted) return json({ deleted: true });
+    if (result.reason === 'starter') return json({ error: 'الكتب التمهيدية جزء من التطبيق ولا يمكن حذفها.' }, 403);
+    return json({ error: 'الكتاب غير موجود في الفهرس.' }, 404);
   }
 
   if (method !== 'GET') return null;

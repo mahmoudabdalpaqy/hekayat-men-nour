@@ -105,6 +105,18 @@ export async function bookSections(bookId: string, ownerId: string) {
   return { bookId, totalPages: book.totalPages, sections };
 }
 
+/** Delete one of the user's own books. Starter books belong to the app and cannot be deleted. */
+export async function deleteBook(bookId: string, ownerId: string): Promise<{ deleted: boolean; reason?: 'not-found' | 'starter' }> {
+  await ensureStarterIndexed();
+  const own = await store().readIndex(ownerId, bookId);
+  if (own) {
+    await store().deleteIndex(ownerId, bookId);
+    return { deleted: true };
+  }
+  if (await store().readIndex(STARTER_OWNER, bookId)) return { deleted: false, reason: 'starter' };
+  return { deleted: false, reason: 'not-found' };
+}
+
 export interface LocalHit {
   bookId: string;
   bookTitle: string;
