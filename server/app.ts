@@ -46,6 +46,7 @@ import {
   loadTenantIndexedBooks,
 } from './libraryStore.ts';
 import { summariseExtractive, summaryLevel } from './extractiveSummary.ts';
+import { applyOrder, reorderWithLocalModel } from './localSummary.ts';
 import { migrateLegacyDataToTenants } from './migration.ts';
 import { DraftError, DraftStore } from './draftStore.ts';
 import { zeroCostStatus, isZeroCostLocked } from './costPolicy.ts';
@@ -981,13 +982,28 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
             maxChars: asCount(body.maxChars) ?? chosenLevel.maxChars,
           },
         );
+        // Optional second stage: a model running on this computer may reorder the extracted sentences. It is
+        // never allowed to write one, so the "every line has a page" promise holds either way, and any failure
+        // silently keeps the plain extractive order. Off unless LOCAL_AI_SUMMARY=1.
+        let lines = extractive.lines;
+        let method: string = extractive.method;
+        let localModel: string | null = null;
+        if (lines.length > 1) {
+          const reordered = await reorderWithLocalModel(lines.map((l) => l.text));
+          if (reordered) {
+            lines = applyOrder(lines, reordered.order);
+            method = 'extractive+local-order';
+            localModel = reordered.model;
+          }
+        }
         registry.touchActivity(auth.uid);
         res.json({
           bookId,
           bookTitle: book.bookTitle,
-          method: extractive.method,
+          method,
+          localModel,
           level: chosenLevel.level,
-          lines: extractive.lines,
+          lines,
           pagesUsed: extractive.pagesUsed,
           truncated: extractive.truncated,
           considered: extractive.considered,

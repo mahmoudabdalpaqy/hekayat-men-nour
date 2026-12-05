@@ -291,3 +291,23 @@ level 1 → 3 lines, level 6 → 18 lines, 18 open-page buttons, panel reads «�
 الكتاب ومعه صفحته.» and the level 1 run read «المستوى 1 من 6».
 
 Gates: tsc clean, eslint clean, 315/315 tests, build:standalone ok.
+
+## 2026-12-05 14:42 — the optional local model pass (item 10, stage 2)
+
+The extractive summary stays the floor. On top of it, `server/localSummary.ts` lets a model running on this
+computer reorder the sentences. It is never asked to write: the prompt hands it numbered sentences copied from
+the book and demands numbers back, `parseOrder` keeps only in-range, unique integers, and `applyOrder` can only
+reorder or drop lines that already exist with their page. A model that answers with prose, numbers out of range,
+or nothing at all yields `null` and the plain extractive order stands.
+
+Off by default. It runs only with `LOCAL_AI_SUMMARY=1`, only against this machine (`ai/localAi.resolveOllamaUrl`
+refuses a remote address), needs a model already installed in Ollama, and sends no key anywhere. Response gains
+`method: 'extractive+local-order'` and `localModel: '<name>'` so the UI can say who reordered it. Cost stays 0.
+
+Proven: `server/__tests__/localSummary.test.ts` (7 tests, real local HTTP server standing in for Ollama, records
+that only `GET /api/tags` and `POST /api/generate` are called and that the prompt carries the numbered
+sentences) and a route test in `summaryRoute.test.ts` (stand-in Ollama answering `3, 1`; the route returns
+`extractive+local-order`, `small:1b`, `aiGenerated:false`, `tokensUsed:0`, and every line is still copied from
+the book with its own page). Not yet seen in the built UI: the panel does not show the local-model name yet.
+
+Gates: tsc clean, 322/322 tests.
