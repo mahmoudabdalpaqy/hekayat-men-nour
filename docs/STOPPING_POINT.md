@@ -65,10 +65,16 @@ Losing it means never being able to update the installed app.
   every existing import keeps working. A guard test (`libraryCore.pure.test.ts`) fails if a Node import
   ever creeps back in.
 
+- Step 3 (done): PDF/DOCX text extraction moved behind `server/documentExtract.ts`
+  (`DocumentExtractor` with `pdfPages(bytes)` / `docxText(bytes)`, a `NodeDocumentExtractor` that keeps
+  pdf.js and mammoth, and a test override like the storage seam). `indexUploadedBook` now takes
+  `Uint8Array` instead of Node `Buffer`, and the txt path uses `TextDecoder`. The engine no longer
+  imports a PDF or Word library itself, so a browser/phone adapter can supply the text.
+
 ## Next steps, in order
 
 1. Install the signed APK on the owner's phone and report what actually works there. (Done: it installs
    and the home screen renders; the library is empty until books are added.)
-2. Port the remaining Node-only pieces of indexing behind the seam: PDF/DOCX text extraction and the
-   `.partial` side file in `reindexTenantEmbeddings`, so a browser adapter can implement them.
+2. Move the `.partial` embeddings side file in `reindexTenantEmbeddings` behind the index storage seam,
+   then wire an on-device adapter (IndexedDB) and check the engine end to end in the Android WebView.
 3. Re-measure local AI on the real device; keep it "detection and recommendation" until measured.

@@ -1,7 +1,6 @@
 import fs from 'fs';
 import { writeFileAtomic } from './atomicFile.ts';
 import path from 'path';
-import mammoth from 'mammoth';
 import { embedLocal, LOCAL_EMBEDDING_MODEL_ID } from './localEmbeddings.ts';
 import { embedTexts, ocrPdfWithGemini, type UsageMetrics } from './ai/AIOrchestrator.ts';
 import {
@@ -10,6 +9,7 @@ import {
   isValidSafeTenantId,
 } from './tenantRegistry.ts';
 import { getBookIndexStorage, getBookFileStorage } from './bookStorage.ts';
+import { getDocumentExtractor } from './documentExtract.ts';
 import {
   cosineSimilarity,
   detectPrintedPageFromText,
@@ -107,36 +107,6 @@ export const INDEX_VERSION = 4;
 
 /** Rebuilds text lines from pdf.js items: a new line when the y position moves or the item ends a line. */
 
-async function extractPdfPages(
-  buffer: Buffer
-): Promise<Array<{ pdfPageNumber: number; printedPageNumber: string | null; text: string; lineText?: string }>> {
-  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  const loadingTask = pdfjs.getDocument({
-    data: new Uint8Array(buffer),
-    useSystemFonts: true,
-    disableFontFace: true,
-  });
-  const doc = await loadingTask.promise;
-  const pages: Array<{ pdfPageNumber: number; printedPageNumber: string | null; text: string; lineText?: string }> = [];
-
-  for (let i = 1; i <= doc.numPages; i++) {
-    const page = await doc.getPage(i);
-    const content = await page.getTextContent();
-    const strings = (content.items as Array<{ str?: string }>)
-      .map((item) => item.str || '')
-      .filter(Boolean);
-    const pageText = strings.join(' ').replace(/\s+/g, ' ').trim();
-    const rawLines = (content.items as Array<{ str?: string }>).map((item) => item.str || '').join('\n');
-    pages.push({
-      pdfPageNumber: i,
-      printedPageNumber: detectPrintedPageFromText(rawLines),
-      text: pageText,
-      lineText: pdfItemsToLines(content.items as Array<{ str?: string; hasEOL?: boolean; transform?: number[] }>),
-    });
-  }
-
-  return pages;
-}
 
 export async function indexUploadedBook(params: {
   bookId: string;
@@ -146,7 +116,8 @@ export async function indexUploadedBook(params: {
   category: string;
   edition: string;
   volumesCount: number;
-  fileBuffer: Buffer;
+  /** Raw file bytes. `Uint8Array`, not Node `Buffer`, so an on-device caller can index too. */
+  fileBuffer: Uint8Array;
   fileName: string;
   fileType: 'pdf' | 'docx' | 'txt';
   fileUrl: string;
@@ -173,7 +144,7 @@ export async function indexUploadedBook(params: {
   let usage: UsageMetrics = { tokensUsed: 0, estimatedCostUsd: 0 };
 
   if (params.fileType === 'txt') {
-    const rawText = params.fileBuffer.toString('utf8');
+    const rawText = new TextDecoder().decode(params.fileBuffer);
     const sections = rawText.split(/\f|\n{3,}/).filter((s) => s.trim().length > 0);
     const fallbackSections = sections.length > 0 ? sections : splitIntoChunks(rawText, 2400);
     extractedPages = fallbackSections.map((text, idx) => ({
@@ -182,8 +153,7 @@ export async function indexUploadedBook(params: {
       text: text.trim(),
     }));
   } else if (params.fileType === 'docx') {
-    const res = await mammoth.extractRawText({ buffer: params.fileBuffer });
-    const rawText = res.value || '';
+    const rawText = await getDocumentExtractor().docxText(params.fileBuffer);
     const sections = groupParagraphs(rawText, 2200);
     extractedPages = sections.map((text, idx) => ({
       pdfPageNumber: idx + 1,
@@ -191,14 +161,14 @@ export async function indexUploadedBook(params: {
       text,
     }));
   } else if (params.fileType === 'pdf') {
-    extractedPages = await extractPdfPages(params.fileBuffer);
+    extractedPages = await getDocumentExtractor().pdfPages(params.fileBuffer);
     const totalChars = extractedPages.reduce((acc, p) => acc + p.text.length, 0);
     const avgChars = extractedPages.length > 0 ? totalChars / extractedPages.length : 0;
 
     if (params.forceOcr || avgChars < 45) {
       if (params.forceOcr || totalChars === 0 || process.env.GEMINI_API_KEY) {
         try {
-          const ocrResult = await ocrPdfWithGemini(params.fileBuffer, 'application/pdf', params.title);
+          const ocrResult = await ocrPdfWithGemini(Buffer.from(params.fileBuffer), 'application/pdf', params.title);
           if (ocrResult.pages.length > 0) {
             extractedPages = ocrResult.pages;
             ocrUsed = true;
