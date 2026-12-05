@@ -627,3 +627,7 @@ the real two-person path is unit-tested only. Screenshots /downloads/ed-1..3.
 Not built: dates have no per-date reviewer rule beyond the
 entry's, no course reordering of questions, essays are self-marked (not graded).
 Plain-Arabic status page for Mahmoud: `docs/حالة_التطبيق_ببساطة.md`.
+
+## 20:22 - Release for a800538
+Run 47552134111: build success, clean-install-test success. Tag win-6.3.0 = a800538a2bcf32195ddbba941c768a027ef388fe, asset
+231,212,165 bytes, sha256 27e7816de785694aa705e24d7367b14f50e1cd1f5ec4af2395a7ff349f69bd85 (re-downloaded, matched the release notes).
