@@ -94,3 +94,11 @@ describe('applyReview', () => {
     assert.equal(applyReview(v, { uid: 'rev2' }, 'sent_back', 'غير دقيق').verification, 'draft');
   });
 });
+
+describe('editor cannot verify their own edit', () => {
+  it('refuses verification by the last editor, allows a third person', () => {
+    const e = base({ editedBy: 'ed', verification: 'draft' });
+    assert.throws(() => applyReview(e, { uid: 'ed' }, 'verified', 'ok'), EncyclopediaError);
+    assert.equal(applyReview(e, { uid: 'rev2' }, 'verified', 'ok').verification, 'verified');
+  });
+});

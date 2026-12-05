@@ -51,7 +51,7 @@ Checked against code at be47077. Each is deferred, with the reason; none is hidd
   shipped (no model download is pinned/hashed yet).
 - 21 general migration framework. DEFERRED. Only the specific migrations that exist are tested; no destructive migration.
 - 20.4-20.7 tests for missing/failed model, out-of-memory, summaries, video resume. DEFERRED with their features.
-- Encyclopedia/academy editor forms (the API and review gates are built and proven; entries are made through the API/book-page draft).
+- Encyclopedia/academy editor forms: CLOSED 2026-12-05 20:05 (entry editor, course/lesson/question editor with essay, spaced repetition; browser PASS 17 checks). Still open inside it: relations editor in the entry form.
 - AI question generation. DEFERRED; Gemini stays locked, no paid/external service.
 - Contributions list in admin. DEFERRED; no such concept in the app.
 - Real Firebase rules deployment: NOT done, needs Mahmoud's approval. Emulator only.

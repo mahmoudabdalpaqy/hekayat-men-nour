@@ -74,7 +74,7 @@ import { ApprovalError, applyReviewDecision, loadStoryForVerification, saveVerif
 import { createScanGuard, ScanGuardError, type ScanGuard } from './scanGuard.ts';
 import { ImageApprovalError, inspectImageDataUrl, scanAndApprove, verifyApproval, type ImageScanner } from './imageApproval.ts';
 import { EncyclopediaStore, EncyclopediaError, ENTRY_KINDS, applyReview, draftEntryFromBookPage, newEntryId, type EncyclopediaEntry, type EntryKind } from './encyclopedia.ts';
-import { AcademyStore, AcademyError, approveQuestion, gradeAttempt, learnerView, newAcademyId, type Course, type Question, type Lesson } from './academy.ts';
+import { AcademyStore, AcademyError, applyCourseEdit, cardIsDue, approveQuestion, gradeAttempt, learnerView, newAcademyId, type Course, type Question, type Lesson } from './academy.ts';
 import { buildContentSummary } from './contentSummary.ts';
 import { TenantMirror } from './registryMirror.ts';
 import { exportScenesToMp4, sweepStaleRenderDirs, validateExportParams, withExportSlot } from './videoExporter.ts';
@@ -413,7 +413,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   // ---- Account export and deletion (mandate 17.9). Server-side only; the account must confirm in words. ----
   app.get('/api/account/export', security.requireAuth(), async (req, res) => {
     try {
-      const out = await buildAccountExport({ registry, drafts, firestore: trustedFs, uid: req.auth!.uid, reader: reader.get(req.auth!.uid), academy: { attempts: academy.progress(req.auth!.uid) }, shares: sharing.listForOwner(req.auth!.uid).map((r) => ({ ...r, reports: r.reports.map((p) => ({ id: p.id, reason: p.reason, at: p.at, status: p.status })) })) });
+      const out = await buildAccountExport({ registry, drafts, firestore: trustedFs, uid: req.auth!.uid, reader: reader.get(req.auth!.uid), academy: { attempts: academy.progress(req.auth!.uid), cards: academy.cardStates(req.auth!.uid) }, shares: sharing.listForOwner(req.auth!.uid).map((r) => ({ ...r, reports: r.reports.map((p) => ({ id: p.id, reason: p.reason, at: p.at, status: p.status })) })) });
       res.setHeader('Content-Disposition', 'attachment; filename="hekayat-account-export.json"');
       res.json(out);
     } catch (e) { console.error('Account export failed:', e instanceof Error ? e.message : 'unknown'); res.status(500).json({ error: 'تعذّر تجهيز نسخة بياناتك.' }); }
@@ -1000,6 +1000,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
         relations: Array.isArray(b.relations) ? (b.relations as EncyclopediaEntry['relations']) : old.relations,
         verification: 'draft',
         origin: old.origin === 'ai' ? 'ai' : 'human',
+        editedBy: req.auth!.uid,
         updatedAt: now,
       };
       res.json(encyclopedia.save(next));
@@ -1038,8 +1039,17 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   };
   app.get('/api/academy/courses', security.requireAuth(), (_req, res) => { res.json({ courses: academy.courses().map(learnerView) }); });
   app.get('/api/academy/progress', security.requireAuth(), (req, res) => { res.json({ attempts: academy.progress(req.auth!.uid) }); });
-  app.get('/api/academy/flashcards', security.requireAuth(), (_req, res) => {
-    res.json({ cards: encyclopedia.list({ verifiedOnly: true }).map((e) => ({ id: e.id, front: e.title, back: e.summary, sources: e.claims.flatMap((c) => c.sources).slice(0, 3) })) });
+  app.get('/api/academy/flashcards', security.requireAuth(), (req, res) => {
+    const states = academy.cardStates(req.auth!.uid);
+    const all = encyclopedia.list({ verifiedOnly: true }).map((e) => ({ id: e.id, front: e.title, back: e.summary, sources: e.claims.flatMap((c) => c.sources).slice(0, 3), state: states[e.id] ?? null }));
+    res.json({ cards: all.filter((c) => cardIsDue(states[c.id])), scheduled: all.length - all.filter((c) => cardIsDue(states[c.id])).length });
+  });
+  app.post('/api/academy/flashcards/:id/review', security.requireAuth(), (req, res) => {
+    try {
+      const id = String(req.params.id);
+      if (!encyclopedia.list({ verifiedOnly: true }).some((e) => e.id === id)) throw new AcademyError('البطاقة غير موجودة.', 404);
+      res.json(academy.reviewCard(req.auth!.uid, id, rd(req).remembered === true));
+    } catch (e) { acadFail(res, e); }
   });
   app.post('/api/academy/courses/:id/attempt', security.requireAuth(), (req, res) => {
     try {
@@ -1068,6 +1078,13 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
       const c = academy.course(String(req.params.id));
       if (!c) throw new AcademyError('المسار غير موجود.', 404);
       res.json(academy.putCourse(approveQuestion(c, String(req.params.qid), req.auth!.uid)));
+    } catch (e) { acadFail(res, e); }
+  });
+  app.post('/api/admin/academy/courses/:id/edit', security.requireAuth(), security.requireRole('admin'), (req, res) => {
+    try {
+      const c = academy.course(String(req.params.id));
+      if (!c) throw new AcademyError('المسار غير موجود.', 404);
+      res.json(academy.putCourse(applyCourseEdit(c, rd(req) as unknown as Parameters<typeof applyCourseEdit>[1], req.auth!.uid)));
     } catch (e) { acadFail(res, e); }
   });
   app.delete('/api/admin/academy/courses/:id', security.requireAuth(), security.requireRole('admin'), (req, res) => { res.json({ ok: academy.removeCourse(String(req.params.id)) }); });

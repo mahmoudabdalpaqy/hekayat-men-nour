@@ -76,6 +76,8 @@ export interface EncyclopediaEntry {
   /** Who wrote it. 'ai' entries can never be verified by the same machine. */
   origin: 'human' | 'ai';
   createdBy: string;
+  /** The last person who changed the text. They cannot be the one who verifies that change. */
+  editedBy?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -301,6 +303,9 @@ export function applyReview(
   if (!reviewer.uid || reviewer.uid === 'ai') throw new EncyclopediaError('المراجع يجب أن يكون شخصاً مسجّلاً.', 403);
   if (reviewer.uid === entry.createdBy && (decision === 'verified' || decision === 'disputed')) {
     throw new EncyclopediaError('لا يراجع الكاتب عنصره بنفسه.', 403);
+  }
+  if (entry.editedBy && reviewer.uid === entry.editedBy && (decision === 'verified' || decision === 'disputed')) {
+    throw new EncyclopediaError('لا يراجع المحرّر تعديله بنفسه.', 403);
   }
   if (!['verified', 'disputed', 'sent_back', 'note'].includes(decision)) throw new EncyclopediaError('قرار غير معروف.', 400);
   const text = String(note ?? '').trim().slice(0, 1000);

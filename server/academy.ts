@@ -97,6 +97,106 @@ export function gradeAttempt(c: Course, answers: Record<string, unknown>, now = 
   return { attempt: { courseId: c.id, at: now.toISOString(), score, total: mcq.length } as Attempt, results, essays };
 }
 
+/**
+ * Editing a course (mandate 15 editor). Every edit goes through the same validation as creation, so a course can never
+ * be saved with a lesson or question that has no openable source. Changing a question's content sends it back to draft
+ * and makes the editor its author, so an approved question can never be altered and stay approved, and the person who
+ * edited it can never be the one who approves the edit.
+ */
+export type CourseEdit =
+  | { op: 'update-course'; title?: string; description?: string }
+  | { op: 'add-lesson'; lesson: { title: string; body: string; sources: SourceRef[] } }
+  | { op: 'update-lesson'; id: string; title?: string; body?: string; sources?: SourceRef[] }
+  | { op: 'remove-lesson'; id: string }
+  | { op: 'move-lesson'; id: string; to: number }
+  | { op: 'add-question'; question: Partial<Question> }
+  | { op: 'update-question'; id: string; patch: Partial<Pick<Question, 'prompt' | 'choices' | 'answerIndex' | 'modelAnswer' | 'sources' | 'kind'>> }
+  | { op: 'remove-question'; id: string };
+
+export function applyCourseEdit(c: Course, e: CourseEdit, actor: string, now = new Date()): Course {
+  if (!actor || actor === 'ai') throw new AcademyError('المحرّر يجب أن يكون شخصاً مسجّلاً.', 403);
+  const stamp = { updatedAt: now.toISOString() };
+  const lessonIdx = (id: string) => {
+    const i = c.lessons.findIndex((l) => l.id === id);
+    if (i < 0) throw new AcademyError('الدرس غير موجود.', 404);
+    return i;
+  };
+  const questionIdx = (id: string) => {
+    const i = c.questions.findIndex((q) => q.id === id);
+    if (i < 0) throw new AcademyError('السؤال غير موجود.', 404);
+    return i;
+  };
+  let next: Course;
+  switch (e.op) {
+    case 'update-course':
+      next = { ...c, title: e.title ?? c.title, description: e.description ?? c.description, ...stamp };
+      break;
+    case 'add-lesson':
+      next = { ...c, lessons: [...c.lessons, { id: newAcademyId('les', now.getTime()), title: String(e.lesson.title ?? ''), body: String(e.lesson.body ?? ''), sources: Array.isArray(e.lesson.sources) ? e.lesson.sources : [] }], ...stamp };
+      break;
+    case 'update-lesson': {
+      const i = lessonIdx(e.id); const l = c.lessons[i];
+      const lessons = [...c.lessons];
+      lessons[i] = { ...l, title: e.title ?? l.title, body: e.body ?? l.body, sources: Array.isArray(e.sources) ? e.sources : l.sources };
+      next = { ...c, lessons, ...stamp };
+      break;
+    }
+    case 'remove-lesson':
+      lessonIdx(e.id);
+      next = { ...c, lessons: c.lessons.filter((l) => l.id !== e.id), ...stamp };
+      break;
+    case 'move-lesson': {
+      const i = lessonIdx(e.id);
+      const to = Math.max(0, Math.min(c.lessons.length - 1, Math.trunc(Number(e.to))));
+      if (!Number.isFinite(to)) throw new AcademyError('موضع غير صالح.', 422);
+      const lessons = [...c.lessons]; const [m] = lessons.splice(i, 1); lessons.splice(to, 0, m);
+      next = { ...c, lessons, ...stamp };
+      break;
+    }
+    case 'add-question': {
+      const q = e.question;
+      next = { ...c, questions: [...c.questions, {
+        id: newAcademyId('q', now.getTime()), kind: q.kind === 'essay' ? 'essay' : 'mcq', prompt: String(q.prompt ?? ''),
+        choices: q.choices, answerIndex: q.answerIndex, modelAnswer: q.modelAnswer, sources: Array.isArray(q.sources) ? q.sources : [],
+        origin: q.origin === 'ai' ? 'ai' : 'human', createdBy: actor, status: 'draft',
+      } as Question], ...stamp };
+      break;
+    }
+    case 'update-question': {
+      const i = questionIdx(e.id); const q = c.questions[i];
+      const kind = e.patch.kind === 'essay' || e.patch.kind === 'mcq' ? e.patch.kind : q.kind;
+      const edited: Question = { ...q, ...e.patch, kind, id: q.id, origin: q.origin, createdBy: actor, status: 'draft' };
+      delete edited.approvedBy;
+      if (kind === 'essay') { delete edited.choices; delete edited.answerIndex; } else delete edited.modelAnswer;
+      const questions = [...c.questions]; questions[i] = edited;
+      next = { ...c, questions, ...stamp };
+      break;
+    }
+    case 'remove-question':
+      questionIdx(e.id);
+      next = { ...c, questions: c.questions.filter((q) => q.id !== e.id), ...stamp };
+      break;
+    default:
+      throw new AcademyError('تعديل غير معروف.', 400);
+  }
+  const problems = validateCourse(next);
+  if (problems.length) throw new AcademyError(problems.join(' · '), 422);
+  return next;
+}
+
+/**
+ * Spaced repetition for review cards: five boxes, a card moves up when remembered and back to the first box when not.
+ * Pure date arithmetic, nothing leaves the machine.
+ */
+export const REVIEW_DAYS = [1, 2, 4, 8, 16] as const;
+export interface CardState { box: number; due: string; reviews: number }
+export function reviewCard(prev: CardState | undefined, remembered: boolean, now = new Date()): CardState {
+  const box = remembered ? Math.min(REVIEW_DAYS.length - 1, (prev?.box ?? -1) + 1) : 0;
+  const due = new Date(now.getTime() + REVIEW_DAYS[box] * 86_400_000).toISOString();
+  return { box, due, reviews: (prev?.reviews ?? 0) + 1 };
+}
+export const cardIsDue = (s: CardState | undefined, now = new Date()) => !s || new Date(s.due).getTime() <= now.getTime();
+
 let n = 0;
 export const newAcademyId = (p: string, now = Date.now()) => `${p}_${now.toString(36)}_${(++n % 1000).toString(36)}`;
 
@@ -121,8 +221,21 @@ export class AcademyStore {
   /** Account deletion: a user's quiz results go with the account. */
   removeUser(uid: string) {
     const all = this.load<Record<string, Attempt[]>>('academy-progress.json', {});
-    if (!(uid in all)) return false;
+    const cards = this.load<Record<string, Record<string, CardState>>>('academy-cards.json', {});
+    const hadCards = uid in cards;
+    if (hadCards) { delete cards[uid]; this.save('academy-cards.json', cards); }
+    if (!(uid in all)) return hadCards;
     delete all[uid]; this.save('academy-progress.json', all); return true;
+  }
+  cardStates(uid: string): Record<string, CardState> {
+    return this.load<Record<string, Record<string, CardState>>>('academy-cards.json', {})[uid] ?? {};
+  }
+  reviewCard(uid: string, cardId: string, remembered: boolean, now = new Date()): CardState {
+    const all = this.load<Record<string, Record<string, CardState>>>('academy-cards.json', {});
+    const mine = all[uid] ?? {};
+    mine[cardId] = reviewCard(mine[cardId], remembered, now);
+    all[uid] = mine; this.save('academy-cards.json', all);
+    return mine[cardId];
   }
   record(uid: string, a: Attempt) {
     const all = this.load<Record<string, Attempt[]>>('academy-progress.json', {});

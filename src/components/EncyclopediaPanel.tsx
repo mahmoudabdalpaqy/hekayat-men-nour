@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useI18n } from '../i18n';
 import { authFetch } from '../lib/apiClient';
+import { EntryEditor, type EntryDraft } from './ContentEditors';
 
 interface Source { title: string; page?: string; url?: string; bookId?: string }
 interface Claim { id: string; kind: string; text: string; sources: Source[] }
 interface Note { at: string; by: string; note: string; decision: string }
-interface Entry { id: string; kind: string; title: string; summary: string; claims: Claim[]; verification: string; origin: 'human' | 'ai'; reviewNotes: Note[] }
+interface Entry { id: string; kind: string; title: string; aliases?: string[]; dates?: EntryDraft['dates']; summary: string; claims: Claim[]; verification: string; origin: 'human' | 'ai'; reviewNotes: Note[] }
 
 const box = 'border border-[#E4E6E1] dark:border-[#243530] rounded-xl p-4 bg-white dark:bg-[#16211E] space-y-3 text-sm';
 const inp = 'rounded border border-[#E4E6E1] dark:border-[#243530] bg-transparent px-2 py-1 text-xs';
@@ -55,6 +56,8 @@ export function AdminEncyclopediaPanel() {
   const [kind, setKind] = useState<string>('term');
   const [title, setTitle] = useState('');
   const [note, setNote] = useState('');
+  const [editing, setEditing] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
   const load = useCallback(async () => {
     const r = await authFetch('/api/admin/encyclopedia');
     const j = (await r.json().catch(() => ({}))) as { entries?: Entry[] };
@@ -81,13 +84,18 @@ export function AdminEncyclopediaPanel() {
       </div>
       <button data-testid="enc-draft" className={btn} onClick={() => void call('/api/admin/encyclopedia/draft', 'POST', { bookId, page: Number(page), kind, title })}>{t('enc_draft')}</button>
       {msg && <p data-testid="enc-msg" role="status" className="text-xs">{msg}</p>}
+      {creating
+        ? <EntryEditor onCancel={() => setCreating(false)} onSaved={() => { setCreating(false); void load(); }} />
+        : <button data-testid="enc-new" className={btn} onClick={() => setCreating(true)}>{t('ed_entry_new')}</button>}
       <input data-testid="enc-note" className={`${inp} w-full`} placeholder={t('enc_note_ph')} value={note} onChange={(e) => setNote(e.target.value)} />
       {entries.map((e) => (
         <article key={e.id} data-testid="enc-admin-item" className="border-t pt-2 space-y-1">
           <h4 className="font-bold">{e.title} <span data-testid="enc-state" className="text-xs font-normal">[{t(`enc_state_${e.verification}` as never)}{e.origin === 'ai' ? ` · ${t('enc_ai_origin')}` : ''}]</span></h4>
           <p className="text-xs">{e.summary}</p>
           <ul className="text-xs list-disc ps-5">{e.claims.map((c) => <li key={c.id}>{c.sources.map((s, i) => <span key={i}><SourceLine s={s} /> </span>)}</li>)}</ul>
+          {editing === e.id && <EntryEditor entry={e as unknown as EntryDraft} onCancel={() => setEditing(null)} onSaved={() => { setEditing(null); void load(); }} />}
           <div className="flex gap-2">
+            <button data-testid="enc-edit" className={btn} onClick={() => setEditing(editing === e.id ? null : e.id)}>{t('ed_edit')}</button>
             <button data-testid="enc-verify" className={btn} onClick={() => void call(`/api/admin/encyclopedia/${e.id}/review`, 'POST', { decision: 'verified', note })}>{t('enc_verify')}</button>
             <button data-testid="enc-sendback" className={btn} onClick={() => void call(`/api/admin/encyclopedia/${e.id}/review`, 'POST', { decision: 'sent_back', note })}>{t('enc_sendback')}</button>
             <button data-testid="enc-delete" className={btn} onClick={() => void call(`/api/admin/encyclopedia/${e.id}`, 'DELETE')}>{t('enc_delete')}</button>

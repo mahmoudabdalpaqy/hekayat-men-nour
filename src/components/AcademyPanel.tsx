@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useI18n } from '../i18n';
 import { authFetch } from '../lib/apiClient';
+import { CourseEditor, type EditableCourse } from './ContentEditors';
 
 interface Source { title: string; page?: string; url?: string; bookId?: string }
 interface Lesson { id: string; title: string; body: string; sources: Source[] }
@@ -11,6 +12,7 @@ interface ACourse extends Omit<LCourse, 'questions'> { questions: AQuestion[] }
 interface Grade { attempt: { score: number; total: number }; results: { id: string; correct: boolean; answerIndex: number }[]; essays: { id: string; modelAnswer: string }[] }
 interface Attempt { courseId: string; at: string; score: number; total: number }
 interface Card { id: string; front: string; back: string; sources: Source[] }
+interface CardReview { box: number; due: string }
 
 const box = 'border border-[#E4E6E1] dark:border-[#243530] rounded-xl p-4 bg-white dark:bg-[#16211E] space-y-3 text-sm';
 const inp = 'rounded border border-[#E4E6E1] dark:border-[#243530] bg-transparent px-2 py-1 text-xs';
@@ -30,12 +32,14 @@ export function AcademyPanel() {
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [grade, setGrade] = useState<Grade | null>(null);
   const [flipped, setFlipped] = useState<string | null>(null);
+  const [scheduled, setScheduled] = useState(0);
+  const [nextDue, setNextDue] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const load = useCallback(async () => {
     const [a, b, c] = await Promise.all([authFetch('/api/academy/courses'), authFetch('/api/academy/progress'), authFetch('/api/academy/flashcards')]);
     if (a.ok) setCourses(((await a.json()) as { courses: LCourse[] }).courses);
     if (b.ok) setAttempts(((await b.json()) as { attempts: Attempt[] }).attempts);
-    if (c.ok) setCards(((await c.json()) as { cards: Card[] }).cards);
+    if (c.ok) { const j = (await c.json()) as { cards: Card[]; scheduled?: number }; setCards(j.cards); setScheduled(j.scheduled ?? 0); }
   }, []);
   useEffect(() => { void load(); }, [load]);
   const submit = async (id: string) => {
@@ -44,6 +48,11 @@ export function AcademyPanel() {
     const j = (await r.json().catch(() => ({}))) as Grade & { error?: string };
     if (!r.ok) { setMsg(j.error || t('enc_error')); return; }
     setGrade(j); await load();
+  };
+  const review = async (id: string, remembered: boolean) => {
+    const r = await authFetch(`/api/academy/flashcards/${id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ remembered }) });
+    if (r.ok) setNextDue(((await r.json()) as CardReview).due);
+    setFlipped(null); await load();
   };
   const course = courses.find((c) => c.id === open);
   return (
@@ -63,6 +72,9 @@ export function AcademyPanel() {
               <p className="text-xs">{q.sources.map((s, i) => <span key={i}><Src s={s} /> </span>)}</p>
             </fieldset>
           ))}
+          {course.questions.filter((q) => q.kind === 'essay').map((q) => (
+            <div key={q.id} data-testid="acd-essay" className="text-xs"><b>{q.prompt}</b> <span>{t('acd_essay_note')}</span> <span>{q.sources.map((s, i) => <span key={i}><Src s={s} /> </span>)}</span></div>
+          ))}
           <button data-testid="acd-submit" className={btn} onClick={() => void submit(course.id)}>{t('acd_submit')}</button>
           {msg && <p data-testid="acd-msg" className="text-xs">{msg}</p>}
           {grade && <p data-testid="acd-score" className="font-bold">{t('acd_score')}: {grade.attempt.score}/{grade.attempt.total}</p>}
@@ -75,11 +87,20 @@ export function AcademyPanel() {
       </div>
       <div>
         <h4 className="font-bold">{t('acd_cards')}</h4>
+        <p data-testid="acd-due" className="text-xs">{t('acd_due')}: {cards.length} · {t('acd_scheduled')}: {scheduled}{nextDue ? ` · ${new Date(nextDue).toLocaleDateString()}` : ''}</p>
         {cards.length === 0 && <p className="text-xs">{t('enc_empty')}</p>}
         {cards.map((c) => (
-          <button key={c.id} data-testid="acd-card" className={`${btn} block w-full text-start my-1`} onClick={() => setFlipped(flipped === c.id ? null : c.id)}>
-            {flipped === c.id ? <span>{c.back} <small>({c.sources.map((s) => s.title).join('، ')})</small></span> : c.front}
-          </button>
+          <div key={c.id} className="my-1">
+            <button data-testid="acd-card" className={`${btn} block w-full text-start`} onClick={() => setFlipped(flipped === c.id ? null : c.id)}>
+              {flipped === c.id ? <span>{c.back} <small>({c.sources.map((s) => s.title).join('، ')})</small></span> : c.front}
+            </button>
+            {flipped === c.id && (
+              <span className="flex gap-2 mt-1">
+                <button data-testid="acd-remembered" className={btn} onClick={() => void review(c.id, true)}>{t('acd_review_remembered')}</button>
+                <button data-testid="acd-forgot" className={btn} onClick={() => void review(c.id, false)}>{t('acd_review_forgot')}</button>
+              </span>
+            )}
+          </div>
         ))}
       </div>
     </section>
@@ -127,6 +148,7 @@ export function AdminAcademyPanel() {
       {courses.map((c) => (
         <article key={c.id} data-testid="acd-admin-course" className="border-t pt-2 space-y-1">
           <h4 className="font-bold">{c.title}</h4>
+          <CourseEditor course={c as unknown as EditableCourse} onChanged={() => void load()} />
           {c.questions.map((q) => (
             <div key={q.id} className="text-xs flex gap-2 items-center"><span data-testid="acd-q-state">[{t(q.status === 'approved' ? 'enc_state_verified' : 'enc_state_draft')}]</span> {q.prompt}
               {q.status !== 'approved' && <button data-testid="acd-approve" className={btn} onClick={() => void call(`/api/admin/academy/courses/${c.id}/questions/${q.id}/approve`, 'POST')}>{t('acd_approve')}</button>}</div>

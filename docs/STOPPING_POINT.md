@@ -610,3 +610,20 @@ Run for 425d719 FAILED at "Publish the exe as a public release asset" (the build
 be47077 run replaced it and succeeded. If a failure repeats on a single run, treat it as a real bug.
 Release win-6.3.0: tag = be47077b667a9e0781afe576d90c6f522c54c53d, asset 231,218,510 bytes, sha256
 023ef4d8cca14cf668a76dc4358df9f5cab65c28d1be17382a17c4989ebb54b8 (downloaded again by me and matched).
+
+## 20:05 - Editor forms + spaced repetition (encyclopedia and academy)
+Server: `applyCourseEdit` (update course, add/update/move/remove lesson, add/update/remove question, MCQ or essay), every
+edit re-validated with the same source rules; editing a question sends it back to draft, clears the approval and makes
+the editor its author, so the editor can never approve their own edit. Encyclopedia: PUT now records `editedBy`;
+`applyReview` refuses verified/disputed from the last editor. Spaced repetition: `reviewCard` (boxes 1,2,4,8,16 days,
+forgetting resets), `POST /api/academy/flashcards/:id/review`, flashcards list returns only DUE cards plus a scheduled
+count, state per user in `academy-cards.json`, removed on account delete, included in account export.
+UI: `src/components/ContentEditors.tsx` (EntryEditor, CourseEditor, QuestionForm), learner review buttons and essay prompts.
+Proof: unit tests (academy 16, encyclopedia +1; full suite 440/440, tsc and lint clean) and `scripts/editors-browser.mjs`
+in real headless Chrome: PASS 17 checks (refusal without a source, save, edit back to draft, own-edit verify refused,
+lesson add/move/remove, essay add, approved question edited -> draft and hidden from learners, card due -> remembered ->
+scheduled, saved per user, in export). Demo has one account: the second reviewer is written into the store files;
+the real two-person path is unit-tested only. Screenshots /downloads/ed-1..3.
+Not built: relations editor in the entry form (relations still API-only), dates have no per-date reviewer rule beyond the
+entry's, no course reordering of questions, essays are self-marked (not graded).
+Plain-Arabic status page for Mahmoud: `docs/حالة_التطبيق_ببساطة.md`.
