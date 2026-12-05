@@ -311,3 +311,22 @@ sentences) and a route test in `summaryRoute.test.ts` (stand-in Ollama answering
 the book with its own page). Not yet seen in the built UI: the panel does not show the local-model name yet.
 
 Gates: tsc clean, 322/322 tests.
+
+## 2026-12-05 15:07 — reading place, notes, bookmarks and chapter index (item 9.2)
+
+The pieces existed; this pass proved them in the built app and fixed the one that was missing. Proven in real
+headless Chrome (`scripts/reader-tools-browser.mjs`, demo build on :3120):
+
+- chapter index of السيرة النبوية: 179 chapters, first three «السيرة النبوية لابن هشام · ص 1»، «الحمد لله رب
+  العالمين… · ص 2»، «ذكر نسب الأنصار · ص 23».
+- picking «ذكر نسب الأنصار» moved the reader from file page 152 to file page 23 — the page the chapter says.
+- a note typed in the reader and a bookmark on that page were still there after a full reload.
+- «متابعة القراءة (ص 23)» appeared in the library and reopened the reader on page 23.
+
+Defect found and fixed: the continue-reading button only existed for books in the uploaded-books table. The
+starter books list (where the three OpenITI books live) had browse and summarize but no continue button, so a
+saved reading place in السيرة النبوية was never offered. It now has one (`lib-continue-starter`). Also
+`loadRdr` now re-runs when the signed-in user becomes available, not only when the book count changes.
+Reader rows and the page indicator carry test ids (`lib-book-row`, `sp-page-indicator`) so this stays checkable.
+
+Gates: tsc clean, eslint clean, 323/323 tests.

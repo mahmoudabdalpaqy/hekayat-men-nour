@@ -51,7 +51,9 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
   const [newFolder, setNewFolder] = useState('');
   const [rdrMsg, setRdrMsg] = useState<string | null>(null);
   const loadRdr = async () => { try { const r = await authFetch('/api/reader/state'); if (r.ok) setRdr(await r.json()); } catch { /* offline: folders stay as they were */ } };
-  useEffect(() => { void loadRdr(); }, [books.length]);
+  // The reading place and folders are per user, so this must also run once the login is ready: on a cold start the
+  // first call can happen before the token exists, and a failed call left "continue reading" missing until reload.
+  useEffect(() => { void loadRdr(); }, [books.length, user]);
   const rdrCall = async (method: string, url: string, body?: unknown) => {
     setRdrMsg(null);
     try {
@@ -717,7 +719,7 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
               </thead>
               <tbody className="divide-y divide-[#E4E6E1] dark:divide-[#243530]">
                 {books.filter((b) => folderFilter === 'all' || rdr.bookFolders[b.id] === folderFilter).map((book) => (
-                  <tr key={book.id} className="hover:bg-[#F8F8F6]/70 dark:hover:bg-[#111B18]/60">
+                  <tr key={book.id} data-testid="lib-book-row" data-book-id={book.id} className="hover:bg-[#F8F8F6]/70 dark:hover:bg-[#111B18]/60">
                     <td className="py-3 px-4">
                       <p className="font-semibold text-[#14201B] dark:text-[#F1F5F3]">{book.title}</p>
                       <p className="text-xs text-[#5E6D66] dark:text-[#98ABA3]">
@@ -848,6 +850,16 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
                   >
                     {t('browse')}
                   </button>
+                  {rdr.progress[b.bookId] && (
+                    <button
+                      type="button"
+                      data-testid="lib-continue-starter"
+                      onClick={() => onOpenPage(b.bookId, rdr.progress[b.bookId].page)}
+                      className="text-xs font-medium text-[#0D5C46] dark:text-[#34D399] hover:underline cursor-pointer"
+                    >
+                      {t('lib_continue')} ({t('rd_page')} {rdr.progress[b.bookId].page})
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={!b.ready || summarizingId === b.bookId}

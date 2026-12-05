@@ -153,7 +153,7 @@ export function SourcePageModal({ bookId, initialPage, onClose }: SourcePageModa
 
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 sm:px-6 py-2.5 bg-[#F8F8F6] dark:bg-[#111B18] border-b border-[#E4E6E1] dark:border-[#243530] text-xs">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 tabular-nums">
-            <span>
+            <span data-testid="sp-page-indicator" data-page={pageNum}>
               {t('sp_pdf_no')}: <strong>{pageNum}</strong> / {data?.totalPages ?? '—'}
             </span>
             <span aria-hidden="true">·</span>
