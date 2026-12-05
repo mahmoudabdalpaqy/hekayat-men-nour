@@ -201,3 +201,23 @@ Commit `c20bfc7` on `dev/v6.3`, 23 commits above `97099e5`. Secret scan of the w
 
 Next: push `dev/v6.3` with the one-token routine (scheduled wake), then the search-in-the-UI check, then the
 remaining program items and the self-installing Windows delivery build.
+
+## 2026-12-05 13:37 — search in the UI: still no request, three input methods tried
+
+Three separate runs against the built app in headless Chrome, each with the search box holding «غزوة بدر»:
+
+1. React-compatible JS fill (`_valueTracker.setValue('')`, native value setter, `input` event) + JS click on
+   «بحث دلالي» → no `POST /api/library/search`.
+2. Real typing through CDP `Input.insertText` (React onChange fires) + real mouse click on the button box
+   (x 116, y 924) → no request. The upload panel was open on that page, so the click may have landed on it.
+3. Real typing + JS click on the button element itself (`clicked بحث دلالي`) → no request, and no error box.
+
+So the harness can now put text in the box, and the click definitely reaches the button, yet `handleSearch`
+still sends nothing. `handleSearch` (src/components/LibraryView.tsx:288) returns early on
+`!searchQuery.trim() || !user`. Two candidates remain and are not yet distinguished: the input is not the
+controlled one bound to `searchQuery`, or `useAuth().user` is null in this session (the header shows a local
+account while `useAuth` may hold nothing).
+
+Next step (one run, decisive): log `searchQuery` and `user` at the top of `handleSearch`, rebuild, read the
+browser console through CDP, then fix the real cause (bind the box to `searchQuery` or use the same account
+source the rest of the screen uses) and re-run the same three checks with results rendered as evidence.
