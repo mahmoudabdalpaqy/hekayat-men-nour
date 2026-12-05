@@ -433,3 +433,8 @@ Proven: 7 new tests (`videoExportFromBook` 1 with real ffmpeg/ffprobe, `srt` 6 =
 NOT yet seen: the srt button itself in a real browser (server side is proven by the route test).
 
 Gates: tsc clean, eslint clean, 384/384 tests, build:standalone ok.
+
+Proven in the browser (16:32): `scripts/studio-srt-browser.mjs` on the demo build — book summary (7 lines) →
+video project → «تنزيل الترجمة (srt)» → the studio downloaded `subtitles.srt` with 27 cues, first cue
+`00:00:00,250 --> 00:00:07,906` carrying the book's sentence (`/tmp/srt-button.png`). The file is named after the
+project when there is no story.

@@ -296,7 +296,7 @@ export function VideoStudioView({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          fileName: selectedStory?.title || 'subtitles',
+          fileName: selectedStory?.title || videoProjects.find((v) => v.id === projectId)?.title || 'subtitles',
           scenes: scenes.map((s) => ({ text: s.narrationText, durationSec: s.durationSec })),
         }),
       });
