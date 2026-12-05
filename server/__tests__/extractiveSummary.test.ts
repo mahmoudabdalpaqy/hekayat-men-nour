@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { looksLikeVerseOrNoise, summariseExtractive, splitSentences, type SummarySource } from '../extractiveSummary.ts';
+import { looksLikeVerseOrNoise, summariseExtractive, splitSentences, summaryLevel, type SummarySource } from '../extractiveSummary.ts';
 
 const page = (n: number, text: string): SummarySource => ({
   chunkId: `b_p${n}_0`,
@@ -119,4 +119,18 @@ test('a whole paragraph is not a summary line', () => {
   ], { maxSentences: 3 });
   assert.equal(r.lines.length, 1);
   assert.equal(r.lines[0].pdfPageNumber, 6);
+});
+
+test('the six levels grow in size and never invent text', () => {
+  const page = (n: number, text: string): SummarySource => ({ chunkId: `b_p${n}_0`, text, pdfPageNumber: n, printedPageNumber: String(n) });
+  const sources = Array.from({ length: 12 }, (_, i) =>
+    page(i + 1, `وفي سنة ${i + 1} من الهجرة وقع حدث مهم في تاريخ المسلمين ذكره أهل السير والعلماء في كتبهم المعتمدة.`),
+  );
+  const short = summariseExtractive(sources, summaryLevel(1));
+  const long = summariseExtractive(sources, summaryLevel(6));
+  assert.ok(short.lines.length <= 3, `level 1 must stay short, got ${short.lines.length}`);
+  assert.ok(long.lines.length > short.lines.length, 'level 6 must cover more than level 1');
+  const all = new Set(sources.map((s) => s.text));
+  for (const line of long.lines) assert.ok(all.has(line.text), 'every line must exist in the source');
+  assert.equal(summaryLevel(99).level, 3, 'an out-of-range level falls back to 3');
 });

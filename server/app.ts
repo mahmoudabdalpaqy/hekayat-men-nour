@@ -45,7 +45,7 @@ import {
   indexUploadedBook,
   loadTenantIndexedBooks,
 } from './libraryStore.ts';
-import { summariseExtractive } from './extractiveSummary.ts';
+import { summariseExtractive, summaryLevel } from './extractiveSummary.ts';
 import { migrateLegacyDataToTenants } from './migration.ts';
 import { DraftError, DraftStore } from './draftStore.ts';
 import { zeroCostStatus, isZeroCostLocked } from './costPolicy.ts';
@@ -961,8 +961,9 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
       // book, each carrying its page and chunk. Nothing is generated, so nothing can be invented, and it costs
       // nothing to run. The model path below stays for the day a free local model is wired in.
       if (isZeroCostLocked()) {
-        const body = (req.body ?? {}) as { fromPage?: unknown; toPage?: unknown; topic?: unknown; maxSentences?: unknown };
+        const body = (req.body ?? {}) as { fromPage?: unknown; toPage?: unknown; topic?: unknown; maxSentences?: unknown; maxChars?: unknown; level?: unknown };
         const asCount = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : undefined);
+        const chosenLevel = summaryLevel(asCount(body.level));
         const extractive = summariseExtractive(
           book.chunks.map((c) => ({
             chunkId: c.chunkId,
@@ -976,7 +977,8 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
             fromPage: asCount(body.fromPage),
             toPage: asCount(body.toPage),
             topic: typeof body.topic === 'string' && body.topic.trim() ? body.topic.trim() : undefined,
-            maxSentences: asCount(body.maxSentences) ?? 7,
+            maxSentences: asCount(body.maxSentences) ?? chosenLevel.maxSentences,
+            maxChars: asCount(body.maxChars) ?? chosenLevel.maxChars,
           },
         );
         registry.touchActivity(auth.uid);
@@ -984,6 +986,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
           bookId,
           bookTitle: book.bookTitle,
           method: extractive.method,
+          level: chosenLevel.level,
           lines: extractive.lines,
           pagesUsed: extractive.pagesUsed,
           truncated: extractive.truncated,

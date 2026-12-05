@@ -278,3 +278,16 @@ three OpenITI books), `buildStarterBundle.mjs` copies it when `data/` is absent,
 
 Commit `8307d9e` is on `dev/v6.3` on GitHub. Next: get the exe to a Windows machine and test a clean install
 (the app must provision ffmpeg itself on first run, with log lines), then the delivery report to the owner.
+
+## 2026-12-05 14:35 — summary levels 1-6 (item 10, stage 1 complete)
+
+`SUMMARY_LEVELS` in `server/extractiveSummary.ts`: six levels, level 1 = 3 sentences / 450 chars, level 6 = 20
+sentences / 3000 chars, level 3 the default, anything out of range falls back to 3. The route takes `level` and
+returns it; the library header has a level selector that applies to the next summary; the panel says which level
+produced it. The caps are the only difference between levels, so nothing is ever invented at any level.
+
+Proven in the built app in headless Chrome (`scripts/library-summary-levels-browser.mjs`):
+level 1 → 3 lines, level 6 → 18 lines, 18 open-page buttons, panel reads «المستوى 6 من 6 — كل سطر منقول من
+الكتاب ومعه صفحته.» and the level 1 run read «المستوى 1 من 6».
+
+Gates: tsc clean, eslint clean, 315/315 tests, build:standalone ok.

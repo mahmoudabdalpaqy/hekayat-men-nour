@@ -74,11 +74,14 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
   const [searchResults, setSearchResults] = useState<RagMatch[]>([]);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [summarizingId, setSummarizingId] = useState<string | null>(null);
+  // Six summary levels (mandate 10): 1 is a few sentences, 6 covers the most ground. Same sourced sentences either way.
+  const [summaryLevelChoice, setSummaryLevelChoice] = useState<number>(3);
   const [bookSummary, setBookSummary] = useState<{
     bookId: string;
     title: string;
     text: string;
     method: string | null;
+    level: number;
     lines: Array<{ text: string; page: number | null; printedPage: string | null; section: string | null }>;
     truncated: boolean;
     insufficient: boolean;
@@ -126,11 +129,16 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
     setBookSummary(null);
     setSearchError(null);
     try {
-      const res = await authFetch(`/api/library/book/${bookId}/summarize`, { method: 'POST' });
+      const res = await authFetch(`/api/library/book/${bookId}/summarize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ level: summaryLevelChoice }),
+      });
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
         summary?: string;
         method?: string;
+        level?: number;
         truncated?: boolean;
         hasInsufficientEvidence?: boolean;
         lines?: Array<{ text?: string; pdfPageNumber?: number | null; printedPageNumber?: string | number | null; section?: string | null }>;
@@ -152,6 +160,7 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
         title: bookTitle,
         text: lines.length ? lines.map((l) => l.text).join('\n') : String(data.summary ?? ''),
         method: typeof data.method === 'string' ? data.method : null,
+        level: typeof data.level === 'number' ? data.level : summaryLevelChoice,
         lines,
         truncated: Boolean(data.truncated),
         insufficient: Boolean(data.hasInsufficientEvidence),
@@ -647,7 +656,23 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
       {/* Books Catalog */}
       <section className="bg-white dark:bg-[#16211E] border border-[#E4E6E1] dark:border-[#243530] rounded-xl overflow-hidden">
         <div className="px-6 py-4 border-b border-[#E4E6E1] dark:border-[#243530] flex items-center justify-between">
-          <h3 className="text-lg font-bold text-[#14201B] dark:text-[#F1F5F3]">{t('lib_index')}</h3>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="text-lg font-bold text-[#14201B] dark:text-[#F1F5F3]">{t('lib_index')}</h3>
+            <label className="inline-flex items-center gap-2 text-xs text-[#5E6D66] dark:text-[#98ABA3]">
+              <span>{t('lib_summary_level')}</span>
+              <select
+                aria-label={t('lib_summary_level')}
+                data-testid="lib-summary-level"
+                value={summaryLevelChoice}
+                onChange={(e) => setSummaryLevelChoice(Number(e.target.value))}
+                className="rounded border border-[#E4E6E1] dark:border-[#243530] bg-transparent text-xs py-1"
+              >
+                {[1, 2, 3, 4, 5, 6].map((l) => (
+                  <option key={l} value={l}>{t('lib_summary_level_n', { n: l })}</option>
+                ))}
+              </select>
+            </label>
+          </div>
           <span className="text-xs text-[#5E6D66] tabular-nums">{t('dash_sub_books',{n: books.length})}</span>
         </div>
 
@@ -727,8 +752,20 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
                         </select>
                         <button type="button" data-testid="lib-export-json" onClick={() => void exportBook(book.id, 'json')} className="text-xs text-[#0D5C46] dark:text-[#34D399] hover:underline cursor-pointer">{t('lib_export_json')}</button>
                         <button type="button" data-testid="lib-export-txt" onClick={() => void exportBook(book.id, 'txt')} className="text-xs text-[#0D5C46] dark:text-[#34D399] hover:underline cursor-pointer">{t('lib_export_txt')}</button>
+                        <select
+                          aria-label={t('lib_summary_level')}
+                          data-testid="lib-summary-level"
+                          value={summaryLevelChoice}
+                          onChange={(e) => setSummaryLevelChoice(Number(e.target.value))}
+                          className="rounded border border-[#E4E6E1] dark:border-[#243530] bg-transparent text-xs py-0.5"
+                        >
+                          {[1, 2, 3, 4, 5, 6].map((l) => (
+                            <option key={l} value={l}>{t('lib_summary_level_n', { n: l })}</option>
+                          ))}
+                        </select>
                         <button
                           type="button"
+                          data-testid="lib-summarize"
                           disabled={summarizingId === book.id}
                           onClick={() => void summarizeBook(book.id, book.title)}
                           className="text-xs font-medium text-[#0D5C46] dark:text-[#34D399] hover:underline cursor-pointer disabled:opacity-50"
@@ -830,6 +867,7 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
         {bookSummary && (
           <div className="mt-4 rounded-lg border border-[#E4E6E1] p-4 text-sm leading-7 dark:border-[#243530]">
             <p className="mb-1 font-bold">{t('lib_summary_of')}: {bookSummary.title}</p>
+            <p className="mb-1 text-xs opacity-70" data-testid="lib-summary-level-shown">{t('lib_summary_level_shown', { n: bookSummary.level })}</p>
             {bookSummary.lines.length > 0 ? (
               <ol data-testid="lib-summary-lines" className="list-decimal space-y-2 ps-5">
                 {bookSummary.lines.map((l, i) => (

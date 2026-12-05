@@ -91,6 +91,26 @@ function termCounts(normalized: string): Map<string, number> {
  * same book gives the same summary every time: no randomness, no sampling.
  */
 /**
+ * Six summary levels (mandate 10): level 1 is a handful of sentences, level 6 covers the most ground.
+ * The caps are the only difference between levels, so a longer level always contains the shorter one's
+ * kind of material, never invented text.
+ */
+export const SUMMARY_LEVELS: ReadonlyArray<{ level: number; maxSentences: number; maxChars: number }> = [
+  { level: 1, maxSentences: 3, maxChars: 450 },
+  { level: 2, maxSentences: 5, maxChars: 750 },
+  { level: 3, maxSentences: 7, maxChars: 1100 },
+  { level: 4, maxSentences: 10, maxChars: 1600 },
+  { level: 5, maxSentences: 14, maxChars: 2200 },
+  { level: 6, maxSentences: 20, maxChars: 3000 },
+];
+
+/** Caps for a requested level; anything outside 1-6 falls back to level 3. */
+export function summaryLevel(level: number | undefined): { level: number; maxSentences: number; maxChars: number } {
+  const found = SUMMARY_LEVELS.find((l) => l.level === level);
+  return found ?? SUMMARY_LEVELS[2];
+}
+
+/**
  * Poetry lines and OCR debris score high on rare words but read as noise in a summary.
  * A line with several verse separators (% $ * |), mostly non-Arabic characters, or fewer than four
  * words is not a sentence worth quoting: skip it. Prose is what a reader can act on.
