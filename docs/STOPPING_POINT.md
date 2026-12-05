@@ -657,3 +657,6 @@ From/to page inputs in the library header (LibraryView) feed fromPage/toPage to 
 
 ## 22:03 - Release for 2c1f0cb
 Run 47561404190: build success, clean-install-test success. Asset 231,221,554 bytes, sha256 4ab755bf5be42b94cf7396b443ad7ddcd1b4be64c30674bd1f45530ec4f2bef8 (re-downloaded, matched the release notes).
+
+## 22:35 - c0813bc: clean-install-test failed once
+Run 47565324353: build success; clean-install-test FAILED at step 2 (download + hash check) after 5 s, later steps skipped. The release now holds the matching asset (231,221,133 bytes, sha256 85e49005a170fcb8e61788135db4a20c6a01a2a5f974117eedecd123df55cd0b, my own re-download matched the notes), so the artefact is fine. Job logs need a login, so the cause was NOT read. Hypothesis only: the check started 3 s after the release was recreated and saw the old notes or asset. Change made (local, not yet pushed): the step now retries up to 5 times, 20 s apart, and still fails if the hash never matches. Whether the hypothesis is right is shown only if it fails again.

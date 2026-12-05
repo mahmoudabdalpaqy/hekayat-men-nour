@@ -101,15 +101,21 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $ver = '${{ needs.build.outputs.version }}'
           $tag = "win-$ver"
-          $rel = Invoke-RestMethod "https://api.github.com/repos/${{ github.repository }}/releases/tags/$tag"
-          $asset = $rel.assets | Where-Object { $_.name -like '*.exe' } | Select-Object -First 1
-          $want = ([regex]::Match($rel.body, 'SHA-256:\s*([0-9a-f]{64})')).Groups[1].Value
-          if (-not $want) { throw 'no SHA-256 in the release notes' }
+          # The release was recreated seconds ago: the notes or the asset download can briefly be the previous ones.
+          # Try again a few times; a hash that still differs after the last try is a failure, as before.
           New-Item -ItemType Directory -Force C:\clean | Out-Null
-          Invoke-WebRequest $asset.browser_download_url -OutFile "C:\clean\$($asset.name)"
-          $got = (Get-FileHash "C:\clean\$($asset.name)" -Algorithm SHA256).Hash.ToLower()
-          "asset=$($asset.name) bytes=$((Get-Item "C:\clean\$($asset.name)").Length) sha256=$got expected=$want"
-          if ($got -ne $want) { throw 'download does not match the SHA-256 in the release notes' }
+          $ok = $false
+          for ($try = 1; $try -le 5 -and -not $ok; $try++) {
+            $rel = Invoke-RestMethod "https://api.github.com/repos/${{ github.repository }}/releases/tags/$tag"
+            $asset = $rel.assets | Where-Object { $_.name -like '*.exe' } | Select-Object -First 1
+            $want = ([regex]::Match($rel.body, 'SHA-256:\s*([0-9a-f]{64})')).Groups[1].Value
+            if (-not $want) { throw 'no SHA-256 in the release notes' }
+            Invoke-WebRequest $asset.browser_download_url -OutFile "C:\clean\$($asset.name)"
+            $got = (Get-FileHash "C:\clean\$($asset.name)" -Algorithm SHA256).Hash.ToLower()
+            "try $try asset=$($asset.name) bytes=$((Get-Item "C:\clean\$($asset.name)").Length) sha256=$got expected=$want"
+            if ($got -eq $want) { $ok = $true } else { Start-Sleep -Seconds 20 }
+          }
+          if (-not $ok) { throw 'download does not match the SHA-256 in the release notes' }
           "EXE=C:\clean\$($asset.name)" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
       - name: Machine state before the first run
