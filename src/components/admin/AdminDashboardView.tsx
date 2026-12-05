@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useStudioData } from '../../contexts/StudioDataContext';
 import { AdminServicesPanel } from './AdminServicesPanel';
+import { AdminContentSummaryPanel } from './AdminContentSummaryPanel';
 import type { ActiveNavSection } from '../../types/studio';
 import {
   formatArabicDateTime,
@@ -514,6 +515,7 @@ export function AdminDashboardView({ onNavigate, onSelectCustomerUid }: AdminDas
         )}
       </section>
       {/* Services status + zero-cost policy (mandate 16), display only */}
+      <AdminContentSummaryPanel />
       <AdminServicesPanel />
     </div>
   );

@@ -118,6 +118,12 @@ export class AcademyStore {
   }
   removeCourse(id: string) { const all = this.courses(); const rest = all.filter((c) => c.id !== id); this.save('academy-courses.json', rest); return rest.length !== all.length; }
   progress(uid: string): Attempt[] { return this.load<Record<string, Attempt[]>>('academy-progress.json', {})[uid] ?? []; }
+  /** Account deletion: a user's quiz results go with the account. */
+  removeUser(uid: string) {
+    const all = this.load<Record<string, Attempt[]>>('academy-progress.json', {});
+    if (!(uid in all)) return false;
+    delete all[uid]; this.save('academy-progress.json', all); return true;
+  }
   record(uid: string, a: Attempt) {
     const all = this.load<Record<string, Attempt[]>>('academy-progress.json', {});
     all[uid] = [...(all[uid] ?? []), a].slice(-200);

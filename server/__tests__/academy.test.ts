@@ -48,3 +48,11 @@ describe('academy rules', () => {
     s.record('u9', { courseId: 'c1', at: 'x', score: 1, total: 2 }); assert.equal(s.progress('u9').length, 1); assert.equal(s.progress('u8').length, 0);
   });
 });
+
+describe('academy and account data', () => {
+  it('removeUser erases only that user\'s results', () => {
+    const s = new AcademyStore(fs.mkdtempSync(path.join(os.tmpdir(), 'acad-')));
+    s.record('a', { courseId: 'c', at: 'x', score: 1, total: 1 }); s.record('b', { courseId: 'c', at: 'x', score: 0, total: 1 });
+    assert.equal(s.removeUser('a'), true); assert.equal(s.progress('a').length, 0); assert.equal(s.progress('b').length, 1); assert.equal(s.removeUser('a'), false);
+  });
+});

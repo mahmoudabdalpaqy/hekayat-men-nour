@@ -75,6 +75,7 @@ import { createScanGuard, ScanGuardError, type ScanGuard } from './scanGuard.ts'
 import { ImageApprovalError, inspectImageDataUrl, scanAndApprove, verifyApproval, type ImageScanner } from './imageApproval.ts';
 import { EncyclopediaStore, EncyclopediaError, ENTRY_KINDS, applyReview, draftEntryFromBookPage, newEntryId, type EncyclopediaEntry, type EntryKind } from './encyclopedia.ts';
 import { AcademyStore, AcademyError, approveQuestion, gradeAttempt, learnerView, newAcademyId, type Course, type Question, type Lesson } from './academy.ts';
+import { buildContentSummary } from './contentSummary.ts';
 import { TenantMirror } from './registryMirror.ts';
 import { exportScenesToMp4, sweepStaleRenderDirs, validateExportParams, withExportSlot } from './videoExporter.ts';
 
@@ -412,7 +413,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   // ---- Account export and deletion (mandate 17.9). Server-side only; the account must confirm in words. ----
   app.get('/api/account/export', security.requireAuth(), async (req, res) => {
     try {
-      const out = await buildAccountExport({ registry, drafts, firestore: trustedFs, uid: req.auth!.uid, reader: reader.get(req.auth!.uid), shares: sharing.listForOwner(req.auth!.uid).map((r) => ({ ...r, reports: r.reports.map((p) => ({ id: p.id, reason: p.reason, at: p.at, status: p.status })) })) });
+      const out = await buildAccountExport({ registry, drafts, firestore: trustedFs, uid: req.auth!.uid, reader: reader.get(req.auth!.uid), academy: { attempts: academy.progress(req.auth!.uid) }, shares: sharing.listForOwner(req.auth!.uid).map((r) => ({ ...r, reports: r.reports.map((p) => ({ id: p.id, reason: p.reason, at: p.at, status: p.status })) })) });
       res.setHeader('Content-Disposition', 'attachment; filename="hekayat-account-export.json"');
       res.json(out);
     } catch (e) { console.error('Account export failed:', e instanceof Error ? e.message : 'unknown'); res.status(500).json({ error: 'تعذّر تجهيز نسخة بياناتك.' }); }
@@ -426,6 +427,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
     }
     if (auth.role === 'admin') { res.status(403).json({ error: 'حساب المدير لا يُحذف من هنا.', code: 'ADMIN_NOT_DELETABLE' }); return; }
     try {
+      academy.removeUser(auth.uid);
       await sharing.removeOwner(auth.uid); // shared copies go first: nobody keeps reading a deleted account's story
       const report = await deleteAccountData({ registry, firestore: trustedFs, uid: auth.uid });
       console.warn(`ACCOUNT_DELETED by user uid=${auth.uid} stories=${report.storiesDeleted} failures=${report.storyDeleteFailures.length}`);
@@ -2122,6 +2124,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
     try { res.json(await deleteModel({ name: String(req.body?.name ?? '') })); } catch (e) { modelErr(res, e); }
   });
   app.get('/api/admin/ai-status', security.requireAuth(), security.requireRole('admin'), (_req, res) => { res.json(aiStatus()); });
+  app.get('/api/admin/content-summary', security.requireAuth(), security.requireRole('admin'), (_req, res) => { res.json(buildContentSummary(sharing, encyclopedia, academy)); });
   // Services status for the admin dashboard (mandate 16): honest facts, display only; nothing here changes config.
   let ffmpegCache: { at: number; available: boolean } | null = null;
   app.get('/api/admin/services', security.requireAuth(), security.requireRole('admin'), async (_req, res) => {

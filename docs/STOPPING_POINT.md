@@ -573,3 +573,18 @@ ZERO_COST_LOCKED); the admin form creates one lesson and one MCQ per course (the
 no course editing; flashcards have no spaced-repetition schedule; the "answer key in page" check in the browser script
 is weak, the real check is the server-side unit test.
 Gates: tsc clean, eslint clean, 429/429 tests.
+
+## 19:16 - Admin gap: what waits for review, plus academy data in export/delete
+
+`GET /api/admin/content-summary` (`server/contentSummary.ts`, unit-tested) and `AdminContentSummaryPanel` on the admin
+dashboard: open reports on shares, shares waiting and published, encyclopedia drafts/verified, academy courses and
+questions waiting for approval. Counts only, display only. Real Chrome (`scripts/admin-content-summary-browser.mjs`,
+PASS): seeded one encyclopedia draft through the real API, the panel showed "مسودات 1 · موثّقة 0 من 1" and the same
+numbers as the API. Screenshot `/downloads/acs-1.png`. Still not built: a separate "contributions" list (no such
+concept in the app).
+
+Privacy catch while doing this: the academy stores per-user quiz results, and the account export and delete routes did
+not know about them. Export now includes `academy.attempts`, delete now removes them (`AcademyStore.removeUser`,
+unit-tested). The audit line that said "no delete-account or export route found" was stale: both routes exist
+(`GET /api/account/export`, `DELETE /api/account`, tested in `accountData.test.ts`). Not re-run in a browser here.
+Gates: tsc clean, eslint clean, 431/431 tests.
