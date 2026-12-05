@@ -76,6 +76,13 @@ console.log('input:', typed, '| submitted:', submitted);
 console.log('--- after search (full) ---');
 console.log(after);
 console.log('hits mentioning بدر:', (after.match(/بدر/g) ?? []).length);
+
+// open the first result in the reader: this exercises /api/library/book/:id/page/:n on the device
+const opened = await click('تصفح');
+await sleep(4500);
+const reader = (await ev(`document.body.innerText`)) ?? '';
+console.log('--- reader (opened=' + opened + ') ---');
+console.log(reader.slice(0, 800));
 console.log('search round trip ms:', Date.now() - tSearch);
 console.log('page errors:', [...new Set(errors)].join(' | ') || '(none)');
 const shot = await send('Page.captureScreenshot', { format: 'png' });

@@ -69,6 +69,42 @@ export async function starterBooks(): Promise<Array<{ id: string; title: string;
   return books.map((b) => ({ id: b.bookId, title: b.bookTitle, author: b.author, category: b.category, ready: true }));
 }
 
+/** One page of one book, straight from the on-device index. */
+export async function bookPage(bookId: string, pageNum: number, ownerId: string) {
+  await ensureStarterIndexed();
+  const book = (await store().readIndex(ownerId, bookId)) ?? (await store().readIndex(STARTER_OWNER, bookId));
+  if (!book) return null;
+  const chunk = book.chunks.find((c) => c.pdfPageNumber === pageNum);
+  if (!chunk) return null;
+  return {
+    bookTitle: book.bookTitle,
+    author: book.author,
+    edition: book.edition,
+    fileUrl: book.fileUrl,
+    fileType: book.fileType,
+    totalPages: book.totalPages,
+    pdfPageNumber: chunk.pdfPageNumber,
+    printedPageNumber: chunk.printedPageNumber,
+    text: chunk.text,
+  };
+}
+
+/** Chapter index of one book: the detected sections in page order, first page of each. */
+export async function bookSections(bookId: string, ownerId: string) {
+  await ensureStarterIndexed();
+  const book = (await store().readIndex(ownerId, bookId)) ?? (await store().readIndex(STARTER_OWNER, bookId));
+  if (!book) return null;
+  const seen = new Set<string>();
+  const sections: Array<{ title: string; page: number }> = [];
+  for (const c of [...book.chunks].sort((a, b) => a.pdfPageNumber - b.pdfPageNumber)) {
+    const title = c.section?.trim();
+    if (!title || seen.has(title)) continue;
+    seen.add(title);
+    sections.push({ title, page: c.pdfPageNumber });
+  }
+  return { bookId, totalPages: book.totalPages, sections };
+}
+
 export interface LocalHit {
   bookId: string;
   bookTitle: string;

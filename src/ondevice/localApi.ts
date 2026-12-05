@@ -6,7 +6,7 @@
  * pretends to be the server's authority - role stays a local owner role, and a real multi-user
  * deployment keeps using the server session.
  */
-import { localSearch, starterBooks } from './starterLibrary';
+import { bookPage, bookSections, localSearch, starterBooks } from './starterLibrary';
 
 const STANDALONE = import.meta.env.VITE_STANDALONE === '1';
 /** The one local profile on this device (src/demo/auth.ts, standalone build). */
@@ -42,6 +42,18 @@ export async function localApiResponse(input: RequestInfo | URL, method = 'GET',
   }
 
   if (method !== 'GET') return null;
+
+  const pageMatch = /^\/api\/library\/book\/([^/]+)\/page\/(\d+)$/.exec(path);
+  if (pageMatch) {
+    const page = await bookPage(decodeURIComponent(pageMatch[1]), Math.max(1, parseInt(pageMatch[2], 10) || 1), LOCAL_OWNER);
+    return page ? json(page) : json({ error: 'لم يتم العثور على الصفحة المطلوبة في الفهرس.' }, 404);
+  }
+
+  const sectionsMatch = /^\/api\/library\/book\/([^/]+)\/sections$/.exec(path);
+  if (sectionsMatch) {
+    const sections = await bookSections(decodeURIComponent(sectionsMatch[1]), LOCAL_OWNER);
+    return sections ? json(sections) : json({ error: 'الكتاب غير موجود في الفهرس.' }, 404);
+  }
 
   // One profile on this device. The server's role/tenant checks do not apply here; there is no other user.
   if (path === '/api/auth/session') {
