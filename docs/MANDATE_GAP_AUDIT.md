@@ -39,3 +39,7 @@ Ranks 2-3 of search are noisy; Waqidi/Khayyat rank-1 weaker than Ibn Hisham; sec
 
 ## Size, honestly
 Built and proven: sections 3, 4, 5, 6, parts of 7.4, 8.1 (basic), 12 (drafts), 17 (rules, isolation), 19 (shell), parts of 20. Not built: 7.1-7.3, 8.2, 8.3, 9 (most), 10 (summaries), 11, 13 (pipeline), 14 (workflow), 15, 17.9, 21 (general). That is most of the product vision, not a finishing touch.
+
+## Corrections to this audit (so a stale line is not repeated)
+- 2026-12-05: the line "17 account deletion and personal data export policy: no delete-account or export-all-my-data route found" was wrong. `GET /api/account/export` and `DELETE /api/account` exist (typed confirmation, admin not deletable) and are covered by `server/__tests__/accountData.test.ts`. The audit had not looked at routes added after it was written. Rule from now on: every "none / not found" line gets the date it was checked and the command used (grep of routes, test list), and is re-checked before it is copied into a report.
+- 2026-12-05: Firestore rules: 86/86 on the emulator at 66872ff. That is the rules file only; nothing has been deployed to Firebase from this program and nothing may be without Mahmoud's approval.
