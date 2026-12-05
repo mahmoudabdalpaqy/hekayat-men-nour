@@ -26,6 +26,8 @@ import { AuthorizedAudio, AuthorizedDownloadLink } from './AuthorizedMedia';
 
 interface VideoStudioViewProps {
   initialStoryId: string | null;
+  /** A project built elsewhere (the library, from a book) opens straight into the studio. */
+  initialProjectId?: string | null;
   initialMode: 'whiteboard' | 'infographic' | 'storytelling';
   onExportedToLibrary: () => void;
   onSendToPublishing: (storyId: string, videoProjectId: string, videoUrl: string) => void;
@@ -53,6 +55,7 @@ async function loadBackdrop(src?: string): Promise<HTMLImageElement | null> {
 
 export function VideoStudioView({
   initialStoryId,
+  initialProjectId,
   initialMode,
   onExportedToLibrary,
   onSendToPublishing,
@@ -150,6 +153,33 @@ export function VideoStudioView({
       }
     }
   }, [initialStoryId, initialMode, videoProjects.length]);
+
+  // Open a project that was built outside the studio (a book turned into scenes in the library).
+  useEffect(() => {
+    if (!initialProjectId) return;
+    const proj = videoProjects.find((v) => v.id === initialProjectId);
+    if (!proj) return;
+    setProjectId(proj.id);
+    setScenes(proj.scenes);
+    scenesRef.current = proj.scenes;
+    setMode(proj.mode);
+    setAspectRatio(proj.aspectRatio);
+    setDurationSec(proj.durationSec);
+    setQuality(proj.quality);
+    setFontFamily(proj.fontFamily);
+    setThemeColor(proj.themeColor);
+    setVoiceName(proj.voiceName);
+    setVoiceSpeed(proj.voiceSpeed);
+    setDetailLevel(proj.detailLevel);
+    setIncludeAppLogo(proj.includeAppLogo);
+    setChannelName(proj.channelName || 'حكايات من نور');
+    setIncludeSourcesOutro(proj.includeSourcesOutro);
+    setIncludeBackgroundAudio(proj.includeBackgroundAudio);
+    if (proj.customAudioUrl) setCustomAudioUrl(proj.customAudioUrl);
+    setExportedUrl(proj.exportedVideoUrl || null);
+    setActiveSceneIdx(0);
+    if (proj.storyId) setSelectedStoryId(proj.storyId);
+  }, [initialProjectId, videoProjects.length]);
 
   // Draw active scene on preview canvas
   useEffect(() => {
@@ -1036,10 +1066,11 @@ export function VideoStudioView({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div data-testid="vs-scene-list" className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {scenes.map((scene, idx) => (
               <div
                 key={scene.sceneId}
+                data-testid="vs-scene"
                 onClick={() => setActiveSceneIdx(idx)}
                 className={`p-4 rounded-xl border space-y-3 transition-colors cursor-pointer ${
                   activeSceneIdx === idx
@@ -1090,6 +1121,13 @@ export function VideoStudioView({
                   className="w-full px-3 py-1.5 rounded-lg border border-[#E4E6E1] dark:border-[#243530] bg-white dark:bg-[#111B18] text-xs"
                   placeholder={t('vs_ph_narr')}
                 />
+
+                {/* "Where is this from?" - the page this scene's sentence was copied from. */}
+                {scene.sourceCitation ? (
+                  <p data-testid="vs-scene-citation" className="text-[11px] text-[#8C651D] dark:text-[#E5C88B]">
+                    {t('vs_scene_source')}: {scene.sourceCitation}
+                  </p>
+                ) : null}
 
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   <select aria-label={t('vs_f_motif')}

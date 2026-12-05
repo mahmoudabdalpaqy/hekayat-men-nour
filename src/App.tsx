@@ -107,6 +107,8 @@ function StudioWorkspace() {
   // Cross-module handoff states
   const [selectedStoryId, setSelectedStoryId] = useState<string | null>(null);
   const [studioStoryId, setStudioStoryId] = useState<string | null>(null);
+  // A video project built in the library (from a book) opens in the studio by id, without going through a story.
+  const [studioProjectId, setStudioProjectId] = useState<string | null>(null);
   const [studioMode, setStudioMode] = useState<'whiteboard' | 'infographic' | 'storytelling'>('whiteboard');
   const [publishPrefill, setPublishPrefill] = useState<{
     storyId: string | null;
@@ -477,6 +479,10 @@ function StudioWorkspace() {
           {activeSection === 'library' && (
             <LibraryView
               onOpenPage={(bookId, pageNum) => setSourceModal({ bookId, pageNum })}
+              onOpenVideoProject={(projectId) => {
+                setStudioProjectId(projectId);
+                setActiveSection('video-studio');
+              }}
             />
           )}
 
@@ -510,6 +516,7 @@ function StudioWorkspace() {
           {(activeSection === 'video-studio' || activeSection === 'infographic') && (
             <VideoStudioView
               initialStoryId={studioStoryId}
+              initialProjectId={studioProjectId}
               initialMode={activeSection === 'infographic' ? 'infographic' : studioMode}
               onExportedToLibrary={() => setActiveSection('video-library')}
               onSendToPublishing={(storyId, videoProjectId, videoUrl) => {

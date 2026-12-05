@@ -378,3 +378,33 @@ is refused rather than downgraded. Wired into `server.ts` before the app starts 
 server for real: it logged `schema: applied 1 (now 1)` and wrote the state file.
 
 Gates: tsc clean, eslint clean, 362/362 tests.
+
+## 2026-12-05 16:20 — a book (or a chapter, or a summary) becomes a video, with no model (item 24, video)
+
+The video path could export scenes but nothing built scenes from a book. Now it can, for free and without
+inventing a word.
+
+- `server/videoScenesFromSource.ts`: takes the extractive summary lines and turns each one into a scene. The
+  narration and the subtitle ARE the book's sentence; the title is its first words with a leading page marker
+  (`ص 245`) stripped; the citation is `ص <page> — <book title>`. Motifs come from a fixed list, and every visual
+  prompt goes through `enforceVisualPromptPolicy`. Scenes are picked spread across the whole summary, the
+  durations add up to the requested length, and `droppedLines` says how many lines were not filmed.
+- `POST /api/library/book/:bookId/video-scenes` (owner or starter book only, same tenant rule as the summary):
+  `fromPage`/`toPage` is the chapter, `topic` narrows it, `level` is the summary level. Returns
+  `method: 'extractive-book'`, `aiGenerated: false`, `usage.tokensUsed: 0`, and 422 with a plain message when the
+  range has nothing to film instead of an empty scene.
+- Library UI: «حوّل الملخص إلى فيديو» under any summary saves a video project and opens it in the studio. The
+  studio now opens a project by id (`initialProjectId`) without going through a story, and each scene card shows
+  its source line (`vs-scene-citation`).
+- `StudioScene` moved to `server/studioSceneTypes.ts` so the free path never imports a provider file; the
+  orchestrator guard test (no `gemini.ts` import outside `server/ai/`) is unchanged and still passes.
+
+Proven: 15 new tests (`videoScenesFromSource` 10, `videoScenesRoute` 5) and, in real headless Chrome on the demo
+build (`scripts/library-video-from-book-browser.mjs`): summary of «السيرة النبوية» (7 lines) → button →
+studio opened with 7 scenes, citations «ص 245 / 276 / 278 / 283 — السيرة النبوية», project saved and listed in
+the video library after a full reload (`/tmp/video-from-book-2.png`, `-3.png`).
+
+Seen but not fixed: the demo starter book's OCR text is poor in places, and since nothing is invented the
+scenes inherit that wording verbatim. A cleaner text source is a data question, not a code one.
+
+Gates: tsc clean, eslint clean, 377/377 tests, build:standalone ok.

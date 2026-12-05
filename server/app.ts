@@ -46,6 +46,7 @@ import {
   loadTenantIndexedBooks,
 } from './libraryStore.ts';
 import { summariseExtractive, summaryLevel } from './extractiveSummary.ts';
+import { scenesFromSummaryLines } from './videoScenesFromSource.ts';
 import { applyOrder, reorderWithLocalModel } from './localSummary.ts';
 import { migrateLegacyDataToTenants } from './migration.ts';
 import { DraftError, DraftStore } from './draftStore.ts';
@@ -1023,6 +1024,92 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
     } catch (err) {
       console.error('Book summary error:', err);
       res.status(500).json({ error: publicMessage(err, 'تعذر تلخيص الكتاب.') });
+    }
+  });
+
+  // Video scenes straight from one of the caller's books, a chapter (page range) or a topic: no model, every scene
+  // is a sentence copied from the book with its page, so the video can always answer "where is this from?".
+  app.post('/api/library/book/:bookId/video-scenes', security.requireAuth(), async (req, res) => {
+    try {
+      const auth = req.auth!;
+      const { bookId } = req.params;
+      if (!isValidSafeId(bookId)) {
+        res.status(400).json({ error: 'معرّف الكتاب غير صالح.' });
+        return;
+      }
+      const book = await getBookIndex(bookId, auth.uid, dataDir) ?? await getBookIndex(bookId, STARTER_OWNER_ID, dataDir);
+      if (!book || (book.ownerId !== auth.uid && book.ownerId !== STARTER_OWNER_ID)) {
+        res.status(404).json({ error: 'الكتاب غير موجود في مكتبتك.' });
+        return;
+      }
+
+      const body = (req.body ?? {}) as {
+        fromPage?: unknown;
+        toPage?: unknown;
+        topic?: unknown;
+        level?: unknown;
+        durationSec?: unknown;
+        maxScenes?: unknown;
+        mode?: unknown;
+      };
+      const asCount = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : undefined);
+      const chosenLevel = summaryLevel(asCount(body.level));
+      const mode = body.mode === 'infographic' || body.mode === 'storytelling' ? body.mode : 'whiteboard';
+
+      const extractive = summariseExtractive(
+        book.chunks.map((c) => ({
+          chunkId: c.chunkId,
+          text: c.text,
+          pdfPageNumber: c.pdfPageNumber,
+          printedPageNumber: c.printedPageNumber,
+          section: c.section,
+          headings: c.headings,
+        })),
+        {
+          fromPage: asCount(body.fromPage),
+          toPage: asCount(body.toPage),
+          topic: typeof body.topic === 'string' && body.topic.trim() ? body.topic.trim() : undefined,
+          maxSentences: chosenLevel.maxSentences,
+          maxChars: chosenLevel.maxChars,
+        },
+      );
+
+      const built = scenesFromSummaryLines({
+        bookId,
+        bookTitle: book.bookTitle,
+        lines: extractive.lines,
+        mode,
+        durationSec: asCount(body.durationSec),
+        maxScenes: asCount(body.maxScenes),
+      });
+
+      if (built.scenes.length === 0) {
+        res.status(422).json({
+          error: 'لم أجد في هذا النطاق جملة صالحة لبناء مشهد. جرّب نطاق صفحات أوسع أو موضوعاً آخر.',
+          bookId,
+          considered: extractive.considered,
+        });
+        return;
+      }
+
+      registry.touchActivity(auth.uid);
+      res.json({
+        bookId,
+        bookTitle: book.bookTitle,
+        mode,
+        level: chosenLevel.level,
+        method: built.method,
+        aiGenerated: built.aiGenerated,
+        scenes: built.scenes,
+        pagesUsed: built.pagesUsed,
+        droppedLines: built.droppedLines,
+        totalDurationSec: built.totalDurationSec,
+        considered: extractive.considered,
+        usage: { tokensUsed: 0, estimatedCostUsd: 0 },
+      });
+    } catch (err) {
+      console.error('Video scenes from book error:', err);
+      res.status(500).json({ error: publicMessage(err, 'تعذر بناء مشاهد الفيديو من الكتاب.') });
     }
   });
 

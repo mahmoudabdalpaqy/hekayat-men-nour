@@ -8,7 +8,7 @@ import { useStudioData } from '../contexts/StudioDataContext';
 import { useAiOff } from '../hooks/useAiOff';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { authFetch } from '../lib/apiClient';
-import { BOOK_CATEGORIES, type BookCategory } from '../types/studio';
+import { BOOK_CATEGORIES, type BookCategory, type StudioScene } from '../types/studio';
 
 interface RagMatch {
   matchedHeading?: string | null;
@@ -29,13 +29,15 @@ interface RagMatch {
 
 interface LibraryViewProps {
   onOpenPage: (bookId: string, pageNum: number) => void;
+  /** Opens a video project the library just built from a book, so the reader can review and export it. */
+  onOpenVideoProject?: (projectId: string) => void;
 }
 
-export function LibraryView({ onOpenPage }: LibraryViewProps) {
+export function LibraryView({ onOpenPage, onOpenVideoProject }: LibraryViewProps) {
   const { t } = useI18n();
   const { user } = useAuth();
   const isOnline = useOnlineStatus();
-  const { books, addBookRecord, deleteBookRecord, logActivity } = useStudioData();
+  const { books, addBookRecord, deleteBookRecord, logActivity, saveVideoProject } = useStudioData();
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
@@ -171,6 +173,58 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
       setSearchError(err instanceof Error ? err.message : t('lib_err_summary'));
     } finally {
       setSummarizingId(null);
+    }
+  };
+
+  // Video from a book: the server copies sentences out of the book (no model, no cost), and every scene keeps
+  // the page it came from, so the video can always answer "where is this from?".
+  const [videoBusy, setVideoBusy] = useState(false);
+  const [videoMsg, setVideoMsg] = useState<string | null>(null);
+  const makeVideoFromSummary = async () => {
+    if (!bookSummary || !user) return;
+    setVideoBusy(true);
+    setVideoMsg(null);
+    try {
+      const res = await authFetch(`/api/library/book/${bookSummary.bookId}/video-scenes`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ level: bookSummary.level, durationSec: 120, maxScenes: 8 }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string; scenes?: StudioScene[]; totalDurationSec?: number };
+      if (!res.ok) throw new Error(data.error || t('lib_err_make_video'));
+      const scenes = data.scenes ?? [];
+      if (scenes.length === 0) throw new Error(t('lib_err_make_video'));
+      const projectId = `vid_${Date.now()}_book`;
+      await saveVideoProject(
+        {
+          id: projectId,
+          ownerId: user.uid,
+          storyId: '',
+          title: `${bookSummary.title} — ${t('lib_make_video')}`,
+          mode: 'whiteboard',
+          aspectRatio: '16:9',
+          durationSec: data.totalDurationSec ?? 120,
+          quality: '720p',
+          fontFamily: 'IBM Plex Sans Arabic',
+          themeColor: 'whiteboard',
+          voiceName: 'Charon',
+          voiceSpeed: 1,
+          detailLevel: 'balanced',
+          includeAppLogo: true,
+          channelName: 'حكايات من نور',
+          includeSourcesOutro: true,
+          includeBackgroundAudio: false,
+          scenes,
+          exportStatus: 'draft',
+        },
+        true,
+      );
+      setVideoMsg(t('lib_make_video_done', { n: scenes.length }));
+      onOpenVideoProject?.(projectId);
+    } catch (err) {
+      setVideoMsg(err instanceof Error ? err.message : t('lib_err_make_video'));
+    } finally {
+      setVideoBusy(false);
     }
   };
 
@@ -862,6 +916,7 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
                   )}
                   <button
                     type="button"
+                    data-testid="lib-summarize-starter"
                     disabled={!b.ready || summarizingId === b.bookId}
                     onClick={() => void summarizeBook(b.bookId, b.title)}
                     className="text-xs font-medium text-[#0D5C46] dark:text-[#34D399] hover:underline cursor-pointer disabled:opacity-50"
@@ -909,6 +964,23 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
               <p className="mt-2 text-xs text-amber-700">{bookSummary.lines.length ? t('lib_summary_trimmed') : t('lib_summary_partial')}</p>
             )}
             <p className="mt-2 text-xs opacity-70" data-testid="lib-summary-method">{bookSummary.method ? t('lib_summary_extractive_note') : t('lib_summary_note')}</p>
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                data-testid="lib-summary-to-video"
+                disabled={videoBusy}
+                onClick={() => void makeVideoFromSummary()}
+                className="inline-flex items-center gap-2 rounded-md bg-[#0D5C46] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-60 cursor-pointer"
+              >
+                {videoBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                {videoBusy ? t('lib_make_video_busy') : t('lib_make_video')}
+              </button>
+              {videoMsg && (
+                <span data-testid="lib-summary-to-video-msg" className="text-xs opacity-80">
+                  {videoMsg}
+                </span>
+              )}
+            </div>
           </div>
         )}
       </section>

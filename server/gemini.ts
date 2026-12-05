@@ -5,6 +5,7 @@ import { enforceVisualPromptPolicy } from './depictionPolicy.ts';
 import { callGroq, groqEnabled, isGroqCompatible } from './groq.ts';
 import { PublicError } from './publicError.ts';
 import type { BookChunk } from './libraryStore.ts';
+import type { StudioScene } from './studioSceneTypes.ts';
 import { normalizeArabic } from './libraryStore.ts';
 
 const QUOTA_RE = /"code":\s*429|RESOURCE_EXHAUSTED|\b429\b/;
@@ -706,29 +707,7 @@ export async function generateGroundedStory(
   };
 }
 
-export interface StudioScene {
-  sceneId: string;
-  order: number;
-  title: string;
-  narrationText: string;
-  subtitleText: string;
-  visualPrompt: string;
-  visualMotif:
-    | 'mosque_arch'
-    | 'manuscript_scroll'
-    | 'desert_horizon'
-    | 'crescent_lantern'
-    | 'caravan_map'
-    | 'justice_scale'
-    | 'palm_courtyard'
-    | 'timeline_milestone';
-  statHighlight?: string;
-  timelineYear?: string;
-  sourceCitation: string;
-  durationSec: number;
-  backdropImage?: string;
-  audioUrl?: string;
-}
+export type { StudioScene } from './studioSceneTypes.ts';
 
 export async function generateStoryboardScenes(params: {
   title: string;
