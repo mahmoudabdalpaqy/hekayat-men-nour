@@ -344,3 +344,20 @@ empty summary when no sentence in the book carries a topic word (`FOCUS_STOPWORD
 of the topic). Nothing is invented either way; this only stops unrelated lines from standing in for an answer.
 
 Gates: tsc clean, eslint clean, 332/332 tests. Pushed with the rest: dev/v6.3.
+
+## 2026-12-05 15:45 — the AI failure modes from the mandate (item 20.4)
+
+`server/__tests__/aiFailureModes.test.ts` walks the owner's ten lines: no Gemini, no Groq, no internet, no local
+model, a model download that fails, out of memory, quota exhausted, a provider that is not allowed, stopping a
+job, and resuming after a failure. All ten pass against the real code paths, not mocks of them.
+
+What the tests pin down: with no key the app says the zero-cost lock is on rather than telling anyone to add a
+key; a 40 GB model is refused for an 8 GB machine before a single pull request is sent; an exhausted free quota
+stops the provider until the next UTC day and says so; an unknown or locked provider is refused by name with no
+silent switch to another one; a failed job frees its queue slot and the job that was waiting still runs.
+
+Test hygiene fixed on the way: the cost policy persists daily counters and quota breakers to a file, and the new
+tests were writing into the real data folder, which made two other test files fail when the suite ran together.
+Each test now gets its own `ZERO_COST_STATE_DIR` and resets the policy before and after.
+
+Gates: tsc clean, eslint clean, 342/342 tests.
