@@ -533,6 +533,7 @@ export const en: Record<keyof typeof ar, string> = {
   vs_r916: '9:16 (Reels / TikTok)',
   vs_r11: '1:1 (Instagram square)',
   vs_f_quality: 'Quality',
+  vs_q_480: 'Light 480p (for slow PCs)',
   vs_f_colors: 'Colors',
   vs_c_white: 'Pure white whiteboard',
   vs_c_emerald: 'Emerald and gold',

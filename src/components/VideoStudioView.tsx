@@ -80,7 +80,7 @@ export function VideoStudioView({
     settings?.defaultAspectRatio || '16:9'
   );
   const [durationSec, setDurationSec] = useState(180);
-  const [quality, setQuality] = useState<'720p' | '1080p'>('720p');
+  const [quality, setQuality] = useState<'480p' | '720p' | '1080p'>('720p');
   const [fontFamily, setFontFamily] = useState('IBM Plex Sans Arabic');
   const [themeColor, setThemeColor] = useState(initialMode === 'whiteboard' ? 'whiteboard' : 'emerald');
   const [voiceName, setVoiceName] = useState(settings?.defaultVoice || 'Charon');
@@ -806,9 +806,10 @@ export function VideoStudioView({
               <span className="font-medium block">{t('vs_f_quality')}</span>
               <select
                 value={quality}
-                onChange={(e) => setQuality(e.target.value as '720p' | '1080p')}
+                onChange={(e) => setQuality(e.target.value as '480p' | '720p' | '1080p')}
                 className="w-full px-2.5 py-2 rounded-lg border border-[#E4E6E1] dark:border-[#243530] bg-[#F8F8F6] dark:bg-[#111B18]"
               >
+                <option value="480p">{t('vs_q_480')}</option>
                 <option value="720p">HD 720p</option>
                 <option value="1080p">Full HD 1080p</option>
               </select>

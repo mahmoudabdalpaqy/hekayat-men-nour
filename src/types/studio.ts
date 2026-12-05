@@ -329,7 +329,7 @@ export interface VideoProject {
   mode: 'whiteboard' | 'infographic' | 'storytelling';
   aspectRatio: '16:9' | '9:16' | '1:1';
   durationSec: number;
-  quality: '720p' | '1080p';
+  quality: '480p' | '720p' | '1080p';
   fontFamily: string;
   themeColor: string;
   voiceName: string;

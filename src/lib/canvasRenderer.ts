@@ -52,7 +52,12 @@ const THEME_PALETTES: Record<
   },
 };
 
-export function getDimensions(aspectRatio: '16:9' | '9:16' | '1:1', quality: '720p' | '1080p') {
+export function getDimensions(aspectRatio: '16:9' | '9:16' | '1:1', quality: '480p' | '720p' | '1080p') {
+  if (quality === '480p') {
+    if (aspectRatio === '9:16') return { width: 480, height: 854 };
+    if (aspectRatio === '1:1') return { width: 480, height: 480 };
+    return { width: 854, height: 480 };
+  }
   const high = quality === '1080p';
   if (aspectRatio === '9:16') return high ? { width: 1080, height: 1920 } : { width: 720, height: 1280 };
   if (aspectRatio === '1:1') return high ? { width: 1080, height: 1080 } : { width: 720, height: 720 };
