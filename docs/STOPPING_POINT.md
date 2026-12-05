@@ -438,3 +438,16 @@ Proven in the browser (16:32): `scripts/studio-srt-browser.mjs` on the demo buil
 video project → «تنزيل الترجمة (srt)» → the studio downloaded `subtitles.srt` with 27 cues, first cue
 `00:00:00,250 --> 00:00:07,906` carrying the book's sentence (`/tmp/srt-button.png`). The file is named after the
 project when there is no story.
+
+## 2026-12-05 16:54 — the public Windows release exists, and one real defect in it
+
+Pushed `dev/v6.3` to `59913c4` (5 commits: video from a book, srt, acceptance report, release step). The
+windows-exe run #7 finished green in 7m34s and published release `win-6.3.0` with
+`Hekayat-Men-Nour-6.3.0-portable.exe` and SHA-256 `c815c36c1d298888bf2cd83a1a6fb72fcccff3bb22c4d33837718caef1c5752e`.
+
+Defect found on the live release: the tag `win-6.3.0` pointed at `ebbceba` (the V5.8 commit, the default branch
+head) because `gh release create` without `--target` tags the default branch. The exe itself was built from
+`59913c4`, but anyone opening the release's source would get the wrong tree. Fixed in the workflow: the step now
+deletes and recreates the release with `--target "$GITHUB_SHA"` on every run, so the tag always matches the
+built commit. The misleading release was deleted; the next run recreates it correctly. Not yet proven on the
+runner - the next push's run log must show the new tag pointing at that commit.
