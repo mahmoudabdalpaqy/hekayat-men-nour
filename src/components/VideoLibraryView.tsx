@@ -4,7 +4,7 @@ import { useStudioData } from '../contexts/StudioDataContext';
 import { AuthorizedDownloadLink, AuthorizedVideo } from './AuthorizedMedia';
 
 interface VideoLibraryViewProps {
-  onOpenStudio: (storyId?: string, mode?: 'whiteboard' | 'infographic' | 'storytelling') => void;
+  onOpenStudio: (storyId?: string, mode?: 'whiteboard' | 'infographic' | 'storytelling', projectId?: string) => void;
   onSendToPublishing: (storyId: string, videoProjectId: string, videoUrl?: string) => void;
 }
 
@@ -90,7 +90,7 @@ export function VideoLibraryView({ onOpenStudio, onSendToPublishing }: VideoLibr
                   ) : (
                     <button
                       type="button"
-                      onClick={() => onOpenStudio(proj.storyId, proj.mode)}
+                      onClick={() => onOpenStudio(proj.storyId, proj.mode, proj.id)}
                       className="text-xs font-medium text-[#0D5C46] dark:text-[#34D399] hover:underline cursor-pointer"
                     >
                       {t('vl_continue')}

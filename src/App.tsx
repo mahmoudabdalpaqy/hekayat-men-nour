@@ -528,8 +528,10 @@ function StudioWorkspace() {
 
           {activeSection === 'video-library' && (
             <VideoLibraryView
-              onOpenStudio={(storyId, mode) => {
-                if (storyId) setStudioStoryId(storyId);
+              onOpenStudio={(storyId, mode, projectId) => {
+                // Continuing a saved project reopens that project with its own saved scenes, not a fresh run from the story.
+                setStudioProjectId(projectId ?? null);
+                if (storyId && !projectId) setStudioStoryId(storyId);
                 if (mode) setStudioMode(mode);
                 setActiveSection('video-studio');
               }}
