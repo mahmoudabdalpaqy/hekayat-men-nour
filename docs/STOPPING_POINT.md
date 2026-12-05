@@ -451,3 +451,30 @@ head) because `gh release create` without `--target` tags the default branch. Th
 deletes and recreates the release with `--target "$GITHUB_SHA"` on every run, so the tag always matches the
 built commit. The misleading release was deleted; the next run recreates it correctly. Not yet proven on the
 runner - the next push's run log must show the new tag pointing at that commit.
+
+## 2026-12-05 17:50 — the release tag defect is fixed and proven, and the public shelf works end to end
+
+The tag defect from 16:54 was real and `--target` alone does not fix it. Run #8 (`ccfc6ea`) said `ccfc6ea` in the
+release notes but the tag `win-6.3.0` still resolved to `ebbceba`: `gh release create --target` does not move an
+existing tag, and `--cleanup-tag` on the previous release had not removed it. The step now creates (or force
+updates) the tag ref through the API, reads it back, and fails the job when it is not `GITHUB_SHA`; the release is
+then created with `--verify-tag`. Pushed as `3c75034`; run #9 (47536647767) is green and the tag now points at
+`3c75034`, the commit that was actually built.
+
+The public download was checked from outside the account, signed out: the asset URL answers 200, the bytes start
+with `MZ`, the size is 231,198,711, and the SHA-256 of the downloaded file
+(`35cd15ad5cad879e595914875b269c82c4082b08e0f9e333102cab519d692497`) is exactly the one printed in the release
+notes. This is still a preview build of `dev/v6.3`, not the final delivery.
+
+Public shelf, proven in real Chrome (`scripts/shelf-publish-browser.mjs`, PASS): a book is uploaded through the
+library form, a share is created for it with author, source, licence `public-domain` and a read link, consent and
+rights are ticked, a review is requested, the admin approves it with the copyright box ticked, the owner
+publishes it, and the book then appears in the public shelf list with author, language, licence, source and the
+read link only. The shelf search filters it, a nonsense query empties the list, and `/api/shelf` returns
+metadata keys only - no book text, no file. Screenshots: `/downloads/shelf-1-review.png`,
+`/downloads/shelf-2-admin.png`, `/downloads/shelf-3-published.png`.
+
+Two things the demo run taught that a unit test would not: the shelf can only offer the owner's own books, so a
+fresh account has an empty picker until a book is uploaded (the script now uploads one first), and the admin
+review list keeps approved and published rows, so "the row left the list" is not a valid success signal - the
+row's own state is.
