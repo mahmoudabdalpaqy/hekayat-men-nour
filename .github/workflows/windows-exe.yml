@@ -113,9 +113,13 @@ jobs:
             Invoke-WebRequest $asset.browser_download_url -OutFile "C:\clean\$($asset.name)"
             $got = (Get-FileHash "C:\clean\$($asset.name)" -Algorithm SHA256).Hash.ToLower()
             "try $try asset=$($asset.name) bytes=$((Get-Item "C:\clean\$($asset.name)").Length) sha256=$got expected=$want"
-            if ($got -eq $want) { $ok = $true } else { Start-Sleep -Seconds 20 }
+            if ($got -eq $want) { $ok = $true } else {
+              # An annotation is readable through the public API without a login, unlike the raw job log.
+              Write-Host "::warning title=hash mismatch try $try::asset=$($asset.name) updated=$($asset.updated_at) bytes=$((Get-Item "C:\clean\$($asset.name)").Length) got=$got want=$want"
+              Start-Sleep -Seconds 20
+            }
           }
-          if (-not $ok) { throw 'download does not match the SHA-256 in the release notes' }
+          if (-not $ok) { Write-Host "::error title=clean-install hash check failed::last got=$got want=$want"; throw 'download does not match the SHA-256 in the release notes' }
           "EXE=C:\clean\$($asset.name)" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
       - name: Machine state before the first run
