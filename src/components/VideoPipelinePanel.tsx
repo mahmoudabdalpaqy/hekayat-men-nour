@@ -93,6 +93,24 @@ export function VideoPipelinePanel({ onOpenStudio }: { onOpenStudio?: (storyId?:
     } catch (e) { setError(e instanceof Error ? e.message : t('vp_err')); } finally { setBusy(null); }
   };
 
+  // Interactive editing: text and duration of each scene. The server keeps pages, citations and visuals as they are.
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draftScenes, setDraftScenes] = useState<Array<{ sceneId: string; narrationText: string; durationSec: number; sourceCitation: string }>>([]);
+  const startEdit = async (p: Project) => {
+    setBusy(`edit-${p.id}`); setError(null);
+    try {
+      const r = await authFetch(`/api/video-pipeline/${p.id}`);
+      const full = (await r.json().catch(() => ({}))) as { error?: string; artifacts?: { scenes?: StudioScene[] } };
+      if (!r.ok) throw new Error(full.error || t('vp_err'));
+      setDraftScenes((full.artifacts?.scenes ?? []).map((sc) => ({ sceneId: sc.sceneId, narrationText: sc.narrationText, durationSec: sc.durationSec, sourceCitation: sc.sourceCitation })));
+      setEditing(p.id);
+    } catch (e) { setError(e instanceof Error ? e.message : t('vp_err')); } finally { setBusy(null); }
+  };
+  const saveEdit = async (p: Project) => {
+    await call(`save-${p.id}`, `/api/video-pipeline/${p.id}/scenes`, 'PUT', { scenes: draftScenes.map((d) => ({ sceneId: d.sceneId, narrationText: d.narrationText, durationSec: d.durationSec })) });
+    setEditing(null);
+  };
+
   const create = () => call('create', '/api/video-pipeline', 'POST', { mode, title: options.find((o) => o.id === bookId)?.title, source: { kind: 'book', bookId }, settings: { durationSec: 90, maxScenes: 8 } });
   const waiting = (p: Project) => STAGE_ORDER.find((s) => p.stages[s]?.status === 'needs_review');
 
@@ -148,9 +166,42 @@ export function VideoPipelinePanel({ onOpenStudio }: { onOpenStudio?: (storyId?:
                   {p.stages.scenes?.status === 'done' || p.stages.scenes?.status === 'needs_review' ? (
                     <button type="button" data-testid="vp-open-studio" disabled={busy !== null || !onOpenStudio} onClick={() => openInStudio(p)} className="px-3 py-1.5 rounded-lg border border-[#0D5C46] text-[#0D5C46] dark:text-[#34D399] text-xs cursor-pointer disabled:opacity-50">{t('vp_open_studio')}</button>
                   ) : null}
+                  {p.stages.scenes?.status === 'needs_review' ? (
+                    <button type="button" data-testid="vp-edit" disabled={busy !== null} onClick={() => startEdit(p)} className="px-3 py-1.5 rounded-lg border border-[#E4E6E1] dark:border-[#243530] text-xs cursor-pointer disabled:opacity-50">{t('vp_edit')}</button>
+                  ) : null}
+                  {p.stages.voice?.status === 'needs_review' ? (
+                    <button type="button" data-testid="vp-skip-voice" disabled={busy !== null} onClick={() => call(p.id, `/api/video-pipeline/${p.id}/stages/voice/skip`, 'POST')} className="px-3 py-1.5 rounded-lg border border-[#E4E6E1] dark:border-[#243530] text-xs cursor-pointer disabled:opacity-50">{t('vp_skip_voice')}</button>
+                  ) : null}
                   <button type="button" data-testid="vp-run" disabled={busy !== null} onClick={() => call(p.id, `/api/video-pipeline/${p.id}/run`, 'POST')} className="px-3 py-1.5 rounded-lg border border-[#E4E6E1] dark:border-[#243530] text-xs cursor-pointer disabled:opacity-50">{t('vp_run')}</button>
                   <button type="button" data-testid="vp-delete" disabled={busy !== null} onClick={() => call(p.id, `/api/video-pipeline/${p.id}`, 'DELETE')} className="px-3 py-1.5 rounded-lg border border-[#E4E6E1] dark:border-[#243530] text-xs text-red-700 cursor-pointer disabled:opacity-50">{t('vp_delete')}</button>
                 </div>
+                {editing === p.id && (
+                  <div data-testid="vp-editor" className="space-y-2 pt-2 border-t border-[#E4E6E1] dark:border-[#243530]">
+                    <p className="text-[11px] text-[#5E6D66] dark:text-[#98ABA3]">{t('vp_edit_hint')}</p>
+                    {draftScenes.map((d, i) => (
+                      <div key={d.sceneId} data-testid="vp-edit-scene" className="space-y-1">
+                        <textarea
+                          data-testid="vp-edit-text"
+                          value={d.narrationText}
+                          maxLength={2000}
+                          rows={2}
+                          onChange={(e) => setDraftScenes((cur) => cur.map((x, k) => (k === i ? { ...x, narrationText: e.target.value } : x)))}
+                          className="w-full px-2 py-1.5 rounded-lg border border-[#E4E6E1] dark:border-[#243530] bg-[#F8F8F6] dark:bg-[#111B18] text-xs"
+                        />
+                        <div className="flex items-center gap-2 text-[11px] text-[#5E6D66] dark:text-[#98ABA3]">
+                          <span>{d.sourceCitation}</span>
+                          <label className="inline-flex items-center gap-1">{t('vp_seconds')}
+                            <input type="number" min={1} max={120} value={d.durationSec} onChange={(e) => setDraftScenes((cur) => cur.map((x, k) => (k === i ? { ...x, durationSec: Number(e.target.value) || 1 } : x)))} className="w-16 px-1 py-0.5 rounded border border-[#E4E6E1] dark:border-[#243530] bg-transparent" />
+                          </label>
+                        </div>
+                      </div>
+                    ))}
+                    <div className="flex gap-2">
+                      <button type="button" data-testid="vp-edit-save" disabled={busy !== null} onClick={() => saveEdit(p)} className="px-3 py-1.5 rounded-lg bg-[#0D5C46] text-white text-xs cursor-pointer disabled:opacity-50">{t('vp_save')}</button>
+                      <button type="button" onClick={() => setEditing(null)} className="px-3 py-1.5 rounded-lg border border-[#E4E6E1] dark:border-[#243530] text-xs cursor-pointer">{t('vp_cancel')}</button>
+                    </div>
+                  </div>
+                )}
               </li>
             );
           })}
