@@ -76,10 +76,18 @@ Losing it means never being able to update the installed app.
   the fs adapter keeps the same `<bookId>.json.partial` file). `reindexTenantEmbeddings` no longer
   touches `node:fs`. The contract test caught a real gap: deleting a book left its progress behind.
 
+- Step 5 (done): on-device adapters exist - `src/ondevice/indexedDbStorage.ts` implements both seams over
+  IndexedDB (`IndexedDbBookIndexStorage`, `IndexedDbBookFileStorage`, same database, tenant-safe keys,
+  progress included). Proven in a Node test with a real IndexedDB implementation (fake-indexeddb):
+  the engine indexes, searches and embeds a book with `dataDir` pointed at a path that does not exist.
+  Removing `ensureTenantDirectories` from `indexUploadedBook` is what made that possible: each adapter
+  now creates what it needs.
+
 ## Next steps, in order
 
 1. Install the signed APK on the owner's phone and report what actually works there. (Done: it installs
    and the home screen renders; the library is empty until books are added.)
-2. Write the IndexedDB adapter behind `BookIndexStorage`/`BookFileStorage` and check the engine end to end
-   in the Android WebView.
+2. Capacitor: bundle the web build instead of pointing at a server URL, wire the IndexedDB adapters into
+   the client, and check the engine end to end in a real Chrome/WebView (fake-indexeddb proves the logic,
+   not the browser).
 3. Re-measure local AI on the real device; keep it "detection and recommendation" until measured.

@@ -135,8 +135,9 @@ export async function indexUploadedBook(params: {
     throw new Error('معرّف المالك أو الكتاب غير صالح.');
   }
 
+  // No directory setup here: each adapter creates what it needs (the fs adapters mkdir, the on-device
+  // IndexedDB adapter has no directories at all). This is what lets indexing run with no filesystem.
   const baseDir = params.dataDir || DATA_DIR;
-  const tenantDirs = ensureTenantDirectories(baseDir, params.ownerId);
 
   let extractedPages: Array<{ pdfPageNumber: number; printedPageNumber: string | null; text: string; lineText?: string }> = [];
   let ocrUsed = false;
