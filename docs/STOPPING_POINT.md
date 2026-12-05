@@ -81,7 +81,9 @@ Losing it means never being able to update the installed app.
   progress included). Proven in a Node test with a real IndexedDB implementation (fake-indexeddb):
   the engine indexes, searches and embeds a book with `dataDir` pointed at a path that does not exist.
   Removing `ensureTenantDirectories` from `indexUploadedBook` is what made that possible: each adapter
-  now creates what it needs.
+  now creates what it needs. The same adapters also ran in real headless Chrome against Chrome's own
+  IndexedDB (`node scripts/ondevice-storage-browser.mjs`, prints read/list/find/partial/bytes results);
+  the bundled adapter is 5.3 KB and contains no `node:` reference at all.
 
 ## Next steps, in order
 
