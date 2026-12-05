@@ -648,3 +648,6 @@ sha256 8a569f16aa8ff758756fcad0fd079d347c71572f8bc020abb56ef8634fadeb27 (re-down
 (`PUT /api/reader/sections`, `DELETE /api/reader/sections/:bookId`, sections route returns `custom`), UI in ReaderTools.
 Real Chrome: scripts/reader-find-browser.mjs ALL PASS (search, jump, no-result message, add heading, save, reset).
 Still missing: page-range selection for summaries; printed-vs-PDF page check.
+
+## 21:13 - Release for e625704
+Run 47556796513: build success, clean-install-test success. Asset 231,221,151 bytes, sha256 086fc8d6918fc9b428219628b333fb22c49890693e32431e18d8cf8e8a3ddc54 (re-downloaded, matched).
