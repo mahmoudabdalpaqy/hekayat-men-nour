@@ -651,3 +651,6 @@ Still missing: page-range selection for summaries; printed-vs-PDF page check.
 
 ## 21:13 - Release for e625704
 Run 47556796513: build success, clean-install-test success. Asset 231,221,151 bytes, sha256 086fc8d6918fc9b428219628b333fb22c49890693e32431e18d8cf8e8a3ddc54 (re-downloaded, matched).
+
+## 21:38 - Summary page range
+From/to page inputs in the library header (LibraryView) feed fromPage/toPage to the existing summarize route. scripts/summary-range-browser.mjs ALL PASS in real Chrome.

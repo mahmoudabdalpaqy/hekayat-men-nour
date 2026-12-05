@@ -83,6 +83,9 @@ export function LibraryView({ onOpenPage, onOpenVideoProject }: LibraryViewProps
   const [summarizingId, setSummarizingId] = useState<string | null>(null);
   // Six summary levels (mandate 10): 1 is a few sentences, 6 covers the most ground. Same sourced sentences either way.
   const [summaryLevelChoice, setSummaryLevelChoice] = useState<number>(3);
+  // Optional page range (mandate 9): summarise only these pages, for books whose chapters were not recognised.
+  const [summaryFrom, setSummaryFrom] = useState('');
+  const [summaryTo, setSummaryTo] = useState('');
   const [bookSummary, setBookSummary] = useState<{
     bookId: string;
     title: string;
@@ -139,7 +142,11 @@ export function LibraryView({ onOpenPage, onOpenVideoProject }: LibraryViewProps
       const res = await authFetch(`/api/library/book/${bookId}/summarize`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ level: summaryLevelChoice }),
+        body: JSON.stringify({
+          level: summaryLevelChoice,
+          ...(Number(summaryFrom) >= 1 ? { fromPage: Math.floor(Number(summaryFrom)) } : {}),
+          ...(Number(summaryTo) >= 1 ? { toPage: Math.floor(Number(summaryTo)) } : {}),
+        }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
@@ -731,6 +738,16 @@ export function LibraryView({ onOpenPage, onOpenVideoProject }: LibraryViewProps
                 ))}
               </select>
             </label>
+            <input
+              type="number" min={1} inputMode="numeric" data-testid="lib-summary-from" aria-label={t('lib_summary_from')} placeholder={t('lib_summary_from')}
+              value={summaryFrom} onChange={(e) => setSummaryFrom(e.target.value)}
+              className="w-20 rounded border border-[#E4E6E1] dark:border-[#243530] bg-transparent text-xs py-1 px-1.5"
+            />
+            <input
+              type="number" min={1} inputMode="numeric" data-testid="lib-summary-to" aria-label={t('lib_summary_to')} placeholder={t('lib_summary_to')}
+              value={summaryTo} onChange={(e) => setSummaryTo(e.target.value)}
+              className="w-20 rounded border border-[#E4E6E1] dark:border-[#243530] bg-transparent text-xs py-1 px-1.5"
+            />
           </div>
           <span className="text-xs text-[#5E6D66] tabular-nums">{t('dash_sub_books',{n: books.length})}</span>
         </div>
