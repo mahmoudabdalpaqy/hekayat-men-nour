@@ -642,3 +642,9 @@ Account-data browser script: several probes returned undefined, so delete is not
 ## 20:46 - Release for feaf98e
 Run 47554388717: build success, clean-install-test success. Tag win-6.3.0 = feaf98ee2b72fdfad6491a05a6a7b49b24f1d3d0, asset 231,214,270 bytes,
 sha256 8a569f16aa8ff758756fcad0fd079d347c71572f8bc020abb56ef8634fadeb27 (re-downloaded, matched the release notes).
+
+## 20:55 - Reader: in-book search and manual index
+`server/bookFind.ts` (Arabic-aware, snippet is the book's own text), `GET /api/library/book/:id/find?q=`, per-user custom index
+(`PUT /api/reader/sections`, `DELETE /api/reader/sections/:bookId`, sections route returns `custom`), UI in ReaderTools.
+Real Chrome: scripts/reader-find-browser.mjs ALL PASS (search, jump, no-result message, add heading, save, reset).
+Still missing: page-range selection for summaries; printed-vs-PDF page check.

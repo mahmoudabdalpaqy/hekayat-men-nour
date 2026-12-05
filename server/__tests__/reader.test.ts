@@ -135,4 +135,33 @@ describe('reader and personal library data', () => {
       assert.equal(fs.existsSync(path.join(t.tmp, 'tenants', 'alice', 'reader', 'state.json')), false);
     } finally { t.close(); }
   });
+
+  it('searches inside a book, and only inside books the user may read', async () => {
+    const t = await setup();
+    try {
+      const r = await (await t.call('alice', 'GET', '/api/library/book/alice-book/find?q=' + encodeURIComponent('الثانيه'))).json() as { totalHits: number; pages: Array<{ page: number }> };
+      assert.equal(r.totalHits, 1); assert.equal(r.pages[0].page, 2);
+      assert.equal((await t.call('alice', 'GET', '/api/library/book/bob-book/find?q=' + encodeURIComponent('الصفحة'))).status, 404);
+      const none = await (await t.call('alice', 'GET', '/api/library/book/alice-book/find?q=x')).json() as { totalHits: number };
+      assert.equal(none.totalHits, 0);
+    } finally { t.close(); }
+  });
+
+  it('manual chapter index: saved per user, sorted, validated, replaces the detected one, can be reset', async () => {
+    const t = await setup();
+    try {
+      const put = (uid: string, body: unknown) => t.call(uid, 'PUT', '/api/reader/sections', body);
+      assert.equal((await put('alice', { bookId: 'alice-book', sections: [{ title: 'ب', page: 2 }, { title: 'أ', page: 1 }] })).status, 200);
+      const g = await (await t.call('alice', 'GET', '/api/library/book/alice-book/sections')).json() as { custom: boolean; sections: Array<{ title: string; page: number }> };
+      assert.equal(g.custom, true); assert.deepEqual(g.sections.map((x) => x.page), [1, 2]);
+      assert.equal((await put('alice', { bookId: 'alice-book', sections: [{ title: 'x', page: 3 }] })).status, 400, 'beyond last page');
+      assert.equal((await put('alice', { bookId: 'alice-book', sections: [{ title: ' ', page: 1 }] })).status, 400, 'empty title');
+      assert.equal((await put('alice', { bookId: 'alice-book', sections: 'no' })).status, 400);
+      assert.equal((await put('alice', { bookId: 'bob-book', sections: [] })).status, 404);
+      const st = await (await t.call('alice', 'GET', '/api/library/book/alice-book/sections')).json() as { sections: unknown[] };
+      assert.equal(st.sections.length, 2, 'failed saves changed nothing');
+      assert.equal((await t.call('alice', 'DELETE', '/api/reader/sections/alice-book')).status, 204);
+      assert.equal(((await (await t.call('alice', 'GET', '/api/library/book/alice-book/sections')).json()) as { custom: boolean }).custom, false);
+    } finally { t.close(); }
+  });
 });

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { writeFileAtomic } from './atomicFile.ts';
 
 /** Per-user reading data: last position, bookmarks, notes, folders. One small JSON file per user, written atomically. */
-export const LIMITS = { bookmarks: 500, notes: 2000, folders: 100, noteText: 4000, quote: 1000, label: 200, folderName: 80 };
+export const LIMITS = { sections: 300, sectionTitle: 200, bookmarks: 500, notes: 2000, folders: 100, noteText: 4000, quote: 1000, label: 200, folderName: 80 };
 const UID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -16,6 +16,7 @@ export interface Progress { page: number; at: string }
 export interface Bookmark { id: string; bookId: string; page: number; label: string; at: string }
 export interface Note { id: string; bookId: string; page: number; quote: string; text: string; at: string; updatedAt: string }
 export interface Folder { id: string; name: string }
+export interface CustomSection { title: string; page: number }
 export interface ReaderState {
   version: 1;
   progress: Record<string, Progress>;
@@ -23,6 +24,8 @@ export interface ReaderState {
   notes: Note[];
   folders: Folder[];
   bookFolders: Record<string, string>;
+  /** The user's own corrected chapter index for a book. When present it replaces the detected one for this user only. */
+  customSections?: Record<string, CustomSection[]>;
 }
 
 const empty = (): ReaderState => ({ version: 1, progress: {}, bookmarks: [], notes: [], folders: [], bookFolders: {} });
@@ -118,6 +121,29 @@ export class ReaderStore {
   removeNote(uid: string, id: string) {
     safeId(id, 'id');
     return this.mutate(uid, (s) => { const n = s.notes.length; s.notes = s.notes.filter((x) => x.id !== id); if (s.notes.length === n) throw new ReaderError('Note not found.', 'NOT_FOUND'); });
+  }
+
+  /** Mandate 9.2: the reader can correct the chapter index by hand. Titles and pages are checked, sorted by page. */
+  setCustomSections(uid: string, bookId: string, sections: unknown, totalPages?: number) {
+    safeId(bookId, 'bookId');
+    if (!Array.isArray(sections)) throw new ReaderError('sections must be a list.', 'BAD_INPUT');
+    if (sections.length > LIMITS.sections) throw new ReaderError(`At most ${LIMITS.sections} index entries.`, 'LIMIT');
+    const clean: CustomSection[] = sections.map((x: unknown) => {
+      const o = (x ?? {}) as { title?: unknown; page?: unknown };
+      const title = clip(o.title, LIMITS.sectionTitle, 'title', true);
+      const page = pageOf(o.page);
+      if (totalPages && page > totalPages) throw new ReaderError(`page ${page} is beyond the last page (${totalPages}).`, 'BAD_INPUT');
+      return { title, page };
+    }).sort((a, b) => a.page - b.page);
+    return this.mutate(uid, (s) => {
+      s.customSections = { ...(s.customSections ?? {}), [bookId]: clean };
+      return clean;
+    });
+  }
+  /** Back to the automatically detected index. */
+  clearCustomSections(uid: string, bookId: string) {
+    safeId(bookId, 'bookId');
+    return this.mutate(uid, (s) => { if (s.customSections) delete s.customSections[bookId]; });
   }
 
   addFolder(uid: string, name: unknown) {

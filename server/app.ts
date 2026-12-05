@@ -6,6 +6,7 @@ import { buildDemoStory } from './demoStory.ts';
 import { checkAudioName, checkBookName, inspectAudioFile, inspectBookFile, UploadRejected } from './uploadInspect.ts';
 import express, { type Express } from 'express';
 import { ReaderStore, ReaderError } from './readerStore.ts';
+import { findInBook } from './bookFind.ts';
 import { lookupModelSize, pullModel, deleteModel, freeDiskBytes, ollamaModelsDir, ModelError, MAX_MODEL_BYTES } from './ai/localModels.ts';
 import { aiStatus, deviceCapabilities, detectOllama, recommendTier, concurrencyLimit, AI_TIERS } from './ai/AIOrchestrator.ts';
 import { SharingStore, ShareError, cleanBookMeta, SHARE_STATES, type ShareRecord, type ShareState } from './sharingStore.ts';
@@ -828,7 +829,26 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
       seen.add(title);
       sections.push({ title, page: c.pdfPageNumber });
     }
-    res.json({ bookId, totalPages: book.totalPages, sections });
+    const custom = reader.get(auth.uid).customSections?.[bookId];
+    if (custom) { res.json({ bookId, totalPages: book.totalPages, sections: custom, custom: true, detected: sections }); return; }
+    res.json({ bookId, totalPages: book.totalPages, sections, custom: false });
+  });
+  // Search inside this one book (mandate 9): pages with a count and the book's own text around the first match.
+  app.get('/api/library/book/:bookId/find', security.requireAuth(), async (req, res) => {
+    try {
+      const b = await readableBook(req.auth!.uid, req.params.bookId);
+      res.json(findInBook(b.chunks, String(req.query.q ?? '')));
+    } catch (e) { readerFail(res, e); }
+  });
+  // The reader's own correction of the chapter index (mandate 9.2). Replaces the detected index for this user only.
+  app.put('/api/reader/sections', security.requireAuth(), async (req, res) => {
+    try {
+      const b = await readableBook(req.auth!.uid, rd(req).bookId);
+      res.json({ sections: await reader.setCustomSections(req.auth!.uid, b.bookId, rd(req).sections, b.totalPages) });
+    } catch (e) { readerFail(res, e); }
+  });
+  app.delete('/api/reader/sections/:bookId', security.requireAuth(), async (req, res) => {
+    try { const b = await readableBook(req.auth!.uid, req.params.bookId); await reader.clearCustomSections(req.auth!.uid, b.bookId); res.status(204).end(); } catch (e) { readerFail(res, e); }
   });
 
   // ---- Reader and personal library data: last position, bookmarks, notes, folders, book export. Per user, server-side. ----
