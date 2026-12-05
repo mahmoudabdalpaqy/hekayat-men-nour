@@ -14,7 +14,7 @@ export async function getFreshIdToken(forceRefresh = false): Promise<string> {
 export async function authFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
   // Standalone app: no server exists, so the endpoints we can answer on the device are answered here
   // before any network or sign-in check. Anything not handled locally still fails visibly.
-  const local = localApiResponse(input, init.method ?? 'GET');
+  const local = await localApiResponse(input, init.method ?? 'GET', init.body);
   if (local) return local;
 
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
