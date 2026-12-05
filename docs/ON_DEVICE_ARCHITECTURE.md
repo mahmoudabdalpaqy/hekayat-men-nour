@@ -34,6 +34,20 @@ Cannot be free or cannot work without internet:
 - Phone-to-PC sync: none without a server. Manual file export/import only.
 - Distribution: APK from GitHub Actions artifact/Releases (free), sideload. No Play Store (fee).
 
+## Starter library on the device (decision 2026-12-05, do not reopen without new measurements)
+
+Decision: the starter books ship **inside the app as text only, without embeddings**.
+Why: embeddings are model-bound (any model change invalidates them, so they would be recomputed on the
+device anyway), they multiply the bundle size, and first-run indexing is a one-off with a progress bar.
+Measured: the slim bundle is 6.29 MB raw / **1.45 MB gzipped** for 3 books and 3226 chunks, and indexing
+it into Chrome's IndexedDB (rebuild `normalizedText` + write) takes **434 ms** on this machine - far under
+the 2-minute line that would have reopened the embeddings question. A phone will be slower; that is
+unmeasured and must be measured on the device.
+`normalizedText` is deliberately not shipped: the device rebuilds it with `normalizeArabic` on first use,
+and `server/__tests__/starterBundle.test.ts` proves the rebuilt text and the top-5 search results are
+identical to the pre-strip index for every chunk in all three books.
+Generated at build time (`npm run build:starter`, part of `build:standalone`), never committed.
+
 ## Measured so far (2026-12-05)
 
 - The bundled standalone build (`dist-standalone`) renders the whole app shell with **no server at all**:
@@ -44,6 +58,11 @@ Cannot be free or cannot work without internet:
   no starter books bundled yet), the same run shows **zero failed requests and zero console errors**:
   the standalone build is a working shell with no server. Endpoints it does not handle still fail
   visibly instead of being faked.
+- With the starter bundle in place the standalone build indexes all three books into IndexedDB on first
+  login (verified: `indexes=3` in the device database) and lexical search answers from them with no
+  server - the library screen returned passages from ابن هشام and الواقدي with page numbers
+  (`node scripts/standalone-starter-browser.mjs`). Semantic ranking still needs a model; on device the
+  search is lexical + heading/title boost.
 - The storage seams are portable: IndexedDB adapters implement both of them, the engine indexes, searches
   and re-embeds a book with `dataDir` pointed at a path that does not exist, and the adapters pass the same
   behaviour checks in real Chrome (`node scripts/ondevice-storage-browser.mjs`).

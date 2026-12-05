@@ -20,8 +20,9 @@
     "demo": "npm run build:demo && cross-env DEMO_MODE=1 EMBEDDING_PROVIDER=none tsx server.ts",
     "demo:semantic": "npm run build:demo && cross-env DEMO_MODE=1 EMBEDDING_PROVIDER=local tsx server.ts",
     "desktop": "electron .",
-    "build:standalone": "cross-env VITE_STANDALONE=1 vite build --mode demo --outDir dist-standalone",
-    "pack:win": "electron-builder --win portable"
+    "build:standalone": "npm run build:starter && cross-env VITE_STANDALONE=1 vite build --mode demo --outDir dist-standalone",
+    "pack:win": "electron-builder --win portable",
+    "build:starter": "node scripts/buildStarterBundle.mjs public/starter"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",

@@ -6,7 +6,11 @@
  * pretends to be the server's authority - role stays a local owner role, and a real multi-user
  * deployment keeps using the server session.
  */
+import { localSearch, starterBooks } from './starterLibrary';
+
 const STANDALONE = import.meta.env.VITE_STANDALONE === '1';
+/** The one local profile on this device (src/demo/auth.ts, standalone build). */
+const LOCAL_OWNER = 'demo-user';
 
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -20,9 +24,23 @@ function pathOf(input: RequestInfo | URL): string {
  * The local answer for this request, or null when this endpoint is not handled locally yet.
  * Returning null keeps the failure visible instead of inventing data.
  */
-export function localApiResponse(input: RequestInfo | URL, method = 'GET'): Response | null {
+export async function localApiResponse(input: RequestInfo | URL, method = 'GET', body?: BodyInit | null): Promise<Response | null> {
   if (!STANDALONE) return null;
   const path = pathOf(input);
+
+  if (method === 'POST' && path === '/api/library/search') {
+    const parsed = typeof body === 'string' ? (JSON.parse(body) as { query?: string; category?: string }) : {};
+    const hits = await localSearch(parsed.query ?? '', LOCAL_OWNER, parsed.category);
+    return json({
+      // the UI's RagMatch shape: originalText is the passage, the rest is what the reader shows
+      results: hits.map((h) => ({ ...h, originalText: h.text })),
+      summary: '',
+      hasInsufficientEvidence: hits.length === 0,
+      aiGenerated: false,
+      localDevice: true,
+    });
+  }
+
   if (method !== 'GET') return null;
 
   // One profile on this device. The server's role/tenant checks do not apply here; there is no other user.
@@ -30,9 +48,13 @@ export function localApiResponse(input: RequestInfo | URL, method = 'GET'): Resp
     return json({ accountStatus: 'active', planTier: 'free', role: 'owner', localDevice: true });
   }
 
-  // Starter books are not bundled into the app yet, so the honest local answer is "none on this device".
+  // The starter library ships inside the app as text and is indexed into IndexedDB on first use.
   if (path === '/api/library/starter') {
-    return json({ books: [], localDevice: true });
+    try {
+      return json({ books: await starterBooks(), localDevice: true });
+    } catch {
+      return json({ books: [], localDevice: true });
+    }
   }
 
   return null;
