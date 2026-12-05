@@ -595,3 +595,18 @@ Gates: tsc clean, eslint clean, 431/431 tests.
 66872ff. The PERMISSION_DENIED lines in the log are the denials the tests expect. A first run failed to start with
 "port taken" because a leftover emulator from an earlier killed run held 8181; killing it and re-running gave the result
 above. This proves the rules file against the emulator only, not that the rules are deployed to Firebase.
+
+## 19:56 - Clean-machine install test (CI), result
+
+New job `clean-install-test` in `.github/workflows/windows-exe.yml` (commit be47077). On a fresh windows-latest VM with no
+checkout and no npm, PATH cut to the Windows folders: it downloads the PUBLIC release asset anonymously, checks the
+SHA-256 against the one in the release notes, runs the exe twice in its own smoke mode (window opens, screenshot
+written, more than 5 sampled colours, a profile folder and a data folder created). Run 47549541374 for be47077: build
+success, clean-install-test success, all steps green (screenshots artifact `clean-install-screenshots`).
+What this is NOT: not Mahmoud's PC, not a human double-clicking, no SmartScreen/antivirus prompt, and ffmpeg download
+from GitHub was allowed (the job does not prove video export). It proves: the exe runs with nothing else installed.
+Run for 425d719 FAILED at "Publish the exe as a public release asset" (the build itself passed). Cause not read from logs
+(they need auth); likely the newer push started a second run that recreated the same tag while it was publishing. The
+be47077 run replaced it and succeeded. If a failure repeats on a single run, treat it as a real bug.
+Release win-6.3.0: tag = be47077b667a9e0781afe576d90c6f522c54c53d, asset 231,218,510 bytes, sha256
+023ef4d8cca14cf668a76dc4358df9f5cab65c28d1be17382a17c4989ebb54b8 (downloaded again by me and matched).

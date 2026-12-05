@@ -43,3 +43,15 @@ Built and proven: sections 3, 4, 5, 6, parts of 7.4, 8.1 (basic), 12 (drafts), 1
 ## Corrections to this audit (so a stale line is not repeated)
 - 2026-12-05: the line "17 account deletion and personal data export policy: no delete-account or export-all-my-data route found" was wrong. `GET /api/account/export` and `DELETE /api/account` exist (typed confirmation, admin not deletable) and are covered by `server/__tests__/accountData.test.ts`. The audit had not looked at routes added after it was written. Rule from now on: every "none / not found" line gets the date it was checked and the command used (grep of routes, test list), and is re-checked before it is copied into a report.
 - 2026-12-05: Firestore rules: 86/86 on the emulator at 66872ff. That is the rules file only; nothing has been deployed to Firebase from this program and nothing may be without Mahmoud's approval.
+
+## 2026-12-05 19:56 - Gaps, decided: open items are DEFERRED explicitly (not claimed done)
+Checked against code at be47077. Each is deferred, with the reason; none is hidden.
+- Story studio: event splitting, per-event sources, versioning UI. DEFERRED. Large UI work; needs Mahmoud's design choice.
+- Mandate 7.1-7.3, 8.2, 9, 10 summaries, 13, 14. DEFERRED. Depend on the local summarisation model, which is not
+  shipped (no model download is pinned/hashed yet).
+- 21 general migration framework. DEFERRED. Only the specific migrations that exist are tested; no destructive migration.
+- 20.4-20.7 tests for missing/failed model, out-of-memory, summaries, video resume. DEFERRED with their features.
+- Encyclopedia/academy editor forms (the API and review gates are built and proven; entries are made through the API/book-page draft).
+- AI question generation. DEFERRED; Gemini stays locked, no paid/external service.
+- Contributions list in admin. DEFERRED; no such concept in the app.
+- Real Firebase rules deployment: NOT done, needs Mahmoud's approval. Emulator only.
