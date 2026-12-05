@@ -73,6 +73,7 @@ import { createTrustedFirestore, FirestoreUnavailableError, type TrustedFirestor
 import { ApprovalError, applyReviewDecision, loadStoryForVerification, saveVerificationResult } from './storyApproval.ts';
 import { createScanGuard, ScanGuardError, type ScanGuard } from './scanGuard.ts';
 import { ImageApprovalError, inspectImageDataUrl, scanAndApprove, verifyApproval, type ImageScanner } from './imageApproval.ts';
+import { EncyclopediaStore, EncyclopediaError, ENTRY_KINDS, applyReview, draftEntryFromBookPage, newEntryId, type EncyclopediaEntry, type EntryKind } from './encyclopedia.ts';
 import { TenantMirror } from './registryMirror.ts';
 import { exportScenesToMp4, sweepStaleRenderDirs, validateExportParams, withExportSlot } from './videoExporter.ts';
 
@@ -368,6 +369,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   const drafts = new DraftStore(dataDir);
   const reader = new ReaderStore(dataDir);
   const sharing = new SharingStore(dataDir);
+  const encyclopedia = new EncyclopediaStore(dataDir);
   const draftError = (res: express.Response, err: unknown) => {
     if (err instanceof DraftError) {
       const status = { BAD_ID: 400, TOO_LARGE: 413, TOO_MANY: 409, CONFLICT: 409, NOT_FOUND: 404, CORRUPT: 500 }[err.code];
@@ -945,6 +947,83 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
     try { res.json(reviewView(await sharing.takedown(req.auth!.uid, 'admin', shareId(req), rd(req).reason))); } catch (e) { shareFail(res, e); }
   });
   app.post('/api/admin/sharing/:id/reports/:rid/dismiss', security.requireAuth(), security.requireRole('admin'), async (req, res) => { try { await sharing.dismissReport(shareId(req), String(req.params.rid)); res.json({ ok: true }); } catch (e) { shareFail(res, e); } });
+
+
+  // Knowledge encyclopedia (mandate 11). Readers only ever see verified entries; drafting and review are admin work,
+  // an AI-origin entry needs an independent human reviewer, and every route refuses what validateEntry refuses.
+  const encFail = (res: express.Response, e: unknown) => {
+    if (e instanceof EncyclopediaError) { res.status(e.status).json({ error: e.message, code: 'ENCYCLOPEDIA' }); return; }
+    res.status(500).json({ error: publicMessage(e, 'تعذر تنفيذ الطلب.') });
+  };
+  const encKind = (v: unknown): EntryKind | undefined => (ENTRY_KINDS as readonly string[]).includes(String(v)) ? (v as EntryKind) : undefined;
+  app.get('/api/encyclopedia', security.requireAuth(), (req, res) => {
+    res.json({ entries: encyclopedia.list({ kind: encKind(req.query.kind), q: typeof req.query.q === 'string' ? req.query.q.slice(0, 100) : undefined, verifiedOnly: true }) });
+  });
+  app.get('/api/encyclopedia/:id', security.requireAuth(), (req, res) => {
+    const e = encyclopedia.get(String(req.params.id));
+    if (!e || e.verification !== 'verified') { res.status(404).json({ error: 'العنصر غير موجود.' }); return; }
+    res.json(e);
+  });
+  app.get('/api/admin/encyclopedia', security.requireAuth(), security.requireRole('admin'), (req, res) => {
+    res.json({ entries: encyclopedia.list({ kind: encKind(req.query.kind), q: typeof req.query.q === 'string' ? req.query.q.slice(0, 100) : undefined }) });
+  });
+  app.post('/api/admin/encyclopedia/draft', security.requireAuth(), security.requireRole('admin'), async (req, res) => {
+    try {
+      const b = rd(req);
+      const bookId = String(b.bookId ?? '');
+      const kind = encKind(b.kind);
+      if (!bookId || !kind || typeof b.title !== 'string' || !Number.isFinite(Number(b.page))) throw new EncyclopediaError('أدخل الكتاب والصفحة والنوع والعنوان.', 400);
+      const auth = req.auth!;
+      const draft = await draftEntryFromBookPage({ bookId, ownerId: auth.uid, page: Number(b.page), kind, title: b.title, createdBy: auth.uid, dataDir });
+      res.status(201).json(encyclopedia.save(draft));
+    } catch (e) { encFail(res, e); }
+  });
+  app.put('/api/admin/encyclopedia/:id', security.requireAuth(), security.requireRole('admin'), (req, res) => {
+    try {
+      const old = encyclopedia.get(String(req.params.id));
+      if (!old) throw new EncyclopediaError('العنصر غير موجود.', 404);
+      const b = rd(req);
+      const now = new Date().toISOString();
+      // Any edit drops the entry back to draft: a changed text is not what the reviewer verified.
+      const next: EncyclopediaEntry = {
+        ...old,
+        kind: encKind(b.kind) ?? old.kind,
+        title: typeof b.title === 'string' ? b.title : old.title,
+        aliases: Array.isArray(b.aliases) ? b.aliases.map(String).slice(0, 20) : old.aliases,
+        summary: typeof b.summary === 'string' ? b.summary : old.summary,
+        claims: Array.isArray(b.claims) ? (b.claims as EncyclopediaEntry['claims']) : old.claims,
+        dates: Array.isArray(b.dates) ? (b.dates as EncyclopediaEntry['dates']) : old.dates,
+        relations: Array.isArray(b.relations) ? (b.relations as EncyclopediaEntry['relations']) : old.relations,
+        verification: 'draft',
+        origin: old.origin === 'ai' ? 'ai' : 'human',
+        updatedAt: now,
+      };
+      res.json(encyclopedia.save(next));
+    } catch (e) { encFail(res, e); }
+  });
+  app.post('/api/admin/encyclopedia', security.requireAuth(), security.requireRole('admin'), (req, res) => {
+    try {
+      const b = rd(req);
+      const now = new Date().toISOString();
+      const entry: EncyclopediaEntry = {
+        id: newEntryId(), kind: encKind(b.kind) ?? ('term' as EntryKind), title: String(b.title ?? ''), aliases: Array.isArray(b.aliases) ? b.aliases.map(String).slice(0, 20) : [],
+        summary: String(b.summary ?? ''), claims: Array.isArray(b.claims) ? (b.claims as EncyclopediaEntry['claims']) : [], dates: Array.isArray(b.dates) ? (b.dates as EncyclopediaEntry['dates']) : [],
+        relations: Array.isArray(b.relations) ? (b.relations as EncyclopediaEntry['relations']) : [], verification: 'draft', reviewNotes: [], origin: 'human', createdBy: req.auth!.uid, createdAt: now, updatedAt: now,
+      };
+      res.status(201).json(encyclopedia.save(entry));
+    } catch (e) { encFail(res, e); }
+  });
+  app.post('/api/admin/encyclopedia/:id/review', security.requireAuth(), security.requireRole('admin'), (req, res) => {
+    try {
+      const old = encyclopedia.get(String(req.params.id));
+      if (!old) throw new EncyclopediaError('العنصر غير موجود.', 404);
+      const b = rd(req);
+      res.json(encyclopedia.save(applyReview(old, { uid: req.auth!.uid }, b.decision as 'verified', String(b.note ?? ''))));
+    } catch (e) { encFail(res, e); }
+  });
+  app.delete('/api/admin/encyclopedia/:id', security.requireAuth(), security.requireRole('admin'), (req, res) => {
+    res.json({ ok: encyclopedia.remove(String(req.params.id)) });
+  });
 
   // Grounded summary of one of the caller's own indexed books (page-cited, tenant-isolated)
   app.post('/api/library/book/:bookId/summarize', security.requireAuth(), async (req, res) => {

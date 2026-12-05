@@ -528,3 +528,24 @@ from each item's own `licenseurl`, and an item with no mark stays metadata only.
 returned 502 on another in this run, which the adapters line reports as it happens.
 
 Gates: tsc clean, eslint clean, 410/410 tests.
+
+## 18:50 - Knowledge encyclopedia (mandate 11)
+
+Built: `server/encyclopedia.ts` (entry kinds, fact/opinion/disputed claims, verification levels, `validateEntry`,
+`applyReview`, file store, extractive draft from a book page), routes `GET /api/encyclopedia[/:id]` (verified only),
+admin routes under `/api/admin/encyclopedia` (list, draft, create, edit, review, delete), and
+`src/components/EncyclopediaPanel.tsx` (reader panel in the library, admin panel in content review).
+
+Hard gates (all tested): every claim, date needs an openable source (URL, or book plus page); verified needs a named
+human reviewer who is not the author; AI-origin content cannot be verified by its author or by "ai"; any edit drops an
+entry back to draft; readers never see a non-verified entry.
+
+Proven in real headless Chrome (`scripts/encyclopedia-browser.mjs`, PASS): a draft cut verbatim from page 153 of the
+bundled Sira (asked for page 60, the nearest indexed chunk at or after it is 153, and the entry says so by
+its source label), the author's own verify attempt refused with "لا يراجع الكاتب عنصره بنفسه" and state unchanged, reader
+panel empty before verification. The second reviewer was written into the store file by the script (only one demo
+account exists) and the reader then saw the entry with its source link. Review route with a real second account is
+covered by unit tests only, not by a two-user browser run. Screenshots: `/downloads/enc-1-admin.png`, `enc-2-reader.png`.
+
+Not done in this item: relations UI, date editor, manual claim editing in the UI (API accepts them; no form yet).
+Gates: tsc clean, eslint clean, 422/422 tests.

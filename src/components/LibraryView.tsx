@@ -10,6 +10,7 @@ import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { authFetch } from '../lib/apiClient';
 import { BOOK_CATEGORIES, type BookCategory, type StudioScene } from '../types/studio';
 import { DiscoveryPanel } from './DiscoveryPanel';
+import { EncyclopediaPanel } from './EncyclopediaPanel';
 
 interface RagMatch {
   matchedHeading?: string | null;
@@ -986,6 +987,7 @@ export function LibraryView({ onOpenPage, onOpenVideoProject }: LibraryViewProps
         )}
       </section>
       <DiscoveryPanel />
+      <EncyclopediaPanel />
     </div>
   );
 }

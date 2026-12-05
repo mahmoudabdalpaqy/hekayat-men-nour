@@ -76,3 +76,21 @@ describe('encyclopedia store', () => {
     assert.equal(s.remove('e1'), false);
   });
 });
+
+import { applyReview } from '../encyclopedia.ts';
+describe('applyReview', () => {
+  it('the author cannot verify their own entry, nor can "ai"', () => {
+    assert.throws(() => applyReview(base(), { uid: 'u1' }, 'verified', 'ok'), /بنفسه/);
+    assert.throws(() => applyReview(base(), { uid: 'ai' }, 'verified', 'ok'), EncyclopediaError);
+  });
+  it('an independent reviewer verifies a sourced entry, with the note recorded', () => {
+    const e = applyReview(base({ origin: 'ai' }), { uid: 'rev1' }, 'verified', 'تحققت من الصفحة');
+    assert.equal(e.verification, 'verified');
+    assert.equal(e.reviewNotes.at(-1)?.by, 'rev1');
+  });
+  it('needs a note, and send-back returns to draft', () => {
+    assert.throws(() => applyReview(base(), { uid: 'rev1' }, 'verified', ' '), EncyclopediaError);
+    const v = applyReview(base(), { uid: 'rev1' }, 'verified', 'ok');
+    assert.equal(applyReview(v, { uid: 'rev2' }, 'sent_back', 'غير دقيق').verification, 'draft');
+  });
+});

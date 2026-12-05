@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { writeFileAtomic } from './atomicFile.ts';
-import { getBookIndex } from './libraryStore.ts';
+import { getBookIndex, STARTER_OWNER_ID } from './libraryStore.ts';
 
 export const ENTRY_KINDS = ['person', 'event', 'place', 'battle', 'date', 'term', 'book', 'author'] as const;
 export type EntryKind = (typeof ENTRY_KINDS)[number];
@@ -248,7 +248,7 @@ export async function draftEntryFromBookPage(input: {
   dataDir?: string;
   now?: Date;
 }): Promise<EncyclopediaEntry> {
-  const index = await getBookIndex(input.bookId, input.ownerId, input.dataDir);
+  const index = (await getBookIndex(input.bookId, input.ownerId, input.dataDir)) ?? (await getBookIndex(input.bookId, STARTER_OWNER_ID, input.dataDir));
   if (!index) throw new EncyclopediaError('الكتاب غير موجود في الفهرس.', 404);
   const chunk = index.chunks.find((c) => c.pdfPageNumber === input.page) ?? index.chunks.find((c) => c.pdfPageNumber >= input.page);
   if (!chunk) throw new EncyclopediaError('لا يوجد نص في هذه الصفحة.', 404);
@@ -285,4 +285,34 @@ export async function draftEntryFromBookPage(input: {
   const problems = validateEntry(entry);
   if (problems.length) throw new EncyclopediaError(problems.map((p) => p.message).join(' · '), 422);
   return entry;
+}
+
+/**
+ * A human reviewer's decision. The reviewer is recorded by uid, may not be the entry's author, and a verified
+ * entry must still pass every gate in validateEntry or the decision is refused and nothing changes.
+ */
+export function applyReview(
+  entry: EncyclopediaEntry,
+  reviewer: { uid: string },
+  decision: 'verified' | 'disputed' | 'sent_back' | 'note',
+  note: string,
+  now = new Date(),
+): EncyclopediaEntry {
+  if (!reviewer.uid || reviewer.uid === 'ai') throw new EncyclopediaError('المراجع يجب أن يكون شخصاً مسجّلاً.', 403);
+  if (reviewer.uid === entry.createdBy && (decision === 'verified' || decision === 'disputed')) {
+    throw new EncyclopediaError('لا يراجع الكاتب عنصره بنفسه.', 403);
+  }
+  if (!['verified', 'disputed', 'sent_back', 'note'].includes(decision)) throw new EncyclopediaError('قرار غير معروف.', 400);
+  const text = String(note ?? '').trim().slice(0, 1000);
+  if (decision !== 'note' && !text) throw new EncyclopediaError('اكتب ملاحظة المراجعة.', 400);
+  const at = now.toISOString();
+  const next: EncyclopediaEntry = {
+    ...entry,
+    reviewNotes: [...entry.reviewNotes, { at, by: reviewer.uid, note: text, decision }],
+    verification: decision === 'verified' ? 'verified' : decision === 'disputed' ? 'disputed' : decision === 'sent_back' ? 'draft' : entry.verification,
+    updatedAt: at,
+  };
+  const problems = validateEntry(next);
+  if (problems.length) throw new EncyclopediaError(problems.map((p) => p.message).join(' · '), 422);
+  return next;
 }

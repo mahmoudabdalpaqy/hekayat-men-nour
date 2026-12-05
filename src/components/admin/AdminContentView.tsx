@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useStudioData, type AdminPlatformContentSnapshot } from '../../contexts/StudioDataContext';
 import { AdminSharingPanel } from '../SharingPanel';
+import { AdminEncyclopediaPanel } from '../EncyclopediaPanel';
 import { LocalAiPanel } from './LocalAiPanel';
 import type { StoryRecord } from '../../types/studio';
 
@@ -127,6 +128,7 @@ export function AdminContentView() {
   return (
     <div className="space-y-6">
       <AdminSharingPanel />
+      <AdminEncyclopediaPanel />
       <LocalAiPanel />
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
