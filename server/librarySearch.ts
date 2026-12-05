@@ -41,7 +41,20 @@ export async function rankChunks<C extends RankableChunk>(params: {
   topK?: number;
   embedQuery?: QueryEmbedder;
 }): Promise<Array<C & { score: number; matchedHeading?: string | null }>> {
-  const allChunks = params.books.flatMap((b) => b.chunks.map((chunk) => ({ chunk, model: b.embeddingModel ?? '' })));
+  // A stored index may be slim on purpose: the shipped starter bundle keeps bookTitle and normalizedText once per
+  // book and drops them from every chunk to save megabytes. Fill them here so ranking never reads an undefined
+  // string, whichever adapter loaded the book.
+  const allChunks = params.books.flatMap((b) =>
+    b.chunks.map((chunk) => ({
+      chunk: {
+        ...chunk,
+        bookTitle: chunk.bookTitle ?? b.bookTitle,
+        normalizedText: chunk.normalizedText ?? normalizeArabic(chunk.text ?? ''),
+        embedding: chunk.embedding ?? [],
+      } as C,
+      model: b.embeddingModel ?? '',
+    })),
+  );
   if (allChunks.length === 0) return [];
 
   const normalizedQuery = normalizeArabic(params.query);

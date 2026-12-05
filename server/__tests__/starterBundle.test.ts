@@ -74,3 +74,17 @@ test('the shipped starter bundle drops normalizedText and rebuilding it on the d
 
   fs.rmSync(out, { recursive: true, force: true });
 });
+
+test('ranking reads a slim stored index without bookTitle, normalizedText or embedding on the chunks', async () => {
+  const book = readBook(SRC, files[0]);
+  const slim = book.chunks.map((c) => ({ chunkId: c.chunkId, text: c.text, headings: c.headings, headingTexts: c.headingTexts }));
+  const ranked = await rankChunks({
+    query: 'غزوة بدر',
+    books: [{ bookId: book.bookId, bookTitle: book.bookTitle, category: 'عام', chunks: slim as never }],
+    topK: 5,
+  });
+  assert.ok(ranked.length > 0, 'the slim index still ranks');
+  assert.equal(ranked[0].bookTitle, book.bookTitle, 'the book title is filled from the book');
+  const withFields = await rank(book, 'غزوة بدر', (c) => c.normalizedText ?? normalizeArabic(c.text));
+  assert.deepEqual(ranked.map((r) => r.chunkId), withFields.map((r) => r.id), 'same ranking as a fully materialised index');
+});

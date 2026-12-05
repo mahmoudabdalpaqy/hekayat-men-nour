@@ -47,10 +47,15 @@ also does semantic search. Details and what is still unmeasured: `docs/ON_DEVICE
 - `npm run check` - TypeScript + ESLint, both must be clean.
 - `npm run build:standalone` - the no-server web build the APK and the desktop shell both use.
 
-## Windows one-click (no install, no admin)
+## One-click start (no install, no admin)
+
+Nothing has to be installed first: not Node, not ffmpeg, no admin rights, no system-wide changes. The launchers download portable copies into `runtime/` inside the app folder (Node 24 checksum-checked, ffmpeg + ffprobe, and the Noto Sans Arabic caption font) and install the app libraries. If ffmpeg cannot be downloaded the app still runs and only video export stays off.
+
+- Windows: `Start-Demo.bat` and `Start-Hekayat.bat`.
+- Linux and macOS: `bash start.sh` (uses a Node 24 already on PATH if there is one, otherwise downloads one).
 
 - `Start-Demo.bat`: quick try with a fake login, no keys. Opens in an app window on 127.0.0.1 only.
 - `Start-Hekayat.bat`: full app. Asks once for your Gemini API key (and optionally a Firebase service-account .json) and saves them in `.env` on your PC only.
 
-First run needs internet and takes a few minutes: it downloads portable Node 24 (checksum-checked) and, for the full app, ffmpeg, installs the libraries, and builds the UI if `dist/` is missing (a fresh git clone). Steps in Arabic: `docs/RUN_ON_PC_AR.md`.
-Status: tested on Linux only (same flow via `start.sh`). The `.bat`/`.ps1` launchers have not been run on Windows yet.
+First run needs internet and takes a few minutes: it downloads portable Node 24 (checksum-checked), ffmpeg and the Arabic caption font, installs the libraries, and builds the UI if `dist/` is missing (a fresh git clone). Steps in Arabic: `docs/RUN_ON_PC_AR.md`.
+Status: the provisioning and start flow is tested on Linux (`start.sh`). The `.bat`/`.ps1` launchers have not been run on Windows yet.

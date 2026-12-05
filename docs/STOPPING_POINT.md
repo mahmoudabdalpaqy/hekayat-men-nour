@@ -98,3 +98,26 @@ Losing it means never being able to update the installed app.
    the client, and check the engine end to end in a real Chrome/WebView (fake-indexeddb proves the logic,
    not the browser).
 3. Re-measure local AI on the real device; keep it "detection and recommendation" until measured.
+
+## 2026-12-05 12:24 — search over a slim index, and self-installing launchers
+
+- **Bug found in the real Electron window:** uploading a PDF worked (book listed with 10 pages, per-book
+  export buttons), but searching it showed a red "Cannot read properties of undefined (reading 'replace')".
+  Root cause: `rankChunks` read `chunk.bookTitle` / `chunk.normalizedText`, and the shipped starter bundle
+  drops both from every chunk on purpose (they live once per book). Any caller that passed the stored index
+  straight in crashed. Fixed in `server/librarySearch.ts` by filling them from the book before scoring;
+  new test in `starterBundle.test.ts` ranks a slim index and requires the same result as a full one.
+  Gates: tsc clean, eslint clean, 300/300 tests, build:standalone ok.
+- **Not yet re-proven in the window:** the same search after the fix. The harness
+  (`scripts/electron-upload-check.mjs`) kept attaching to a stale Electron instance and then hung on the
+  devtools socket; next run must start from a clean machine state (no leftover `electron` processes, fresh
+  `--remote-debugging-port`) before the search, export-JSON and export-text buttons are called verified.
+- **Self-install rule (from the user, via main):** nothing may require the user to install anything.
+  Applied another agent's patch (commit on 05ca78b, 6 files): `start.sh` now provisions Node 24
+  (checksum-checked against nodejs.org SHASUMS256), ffmpeg+ffprobe and the Noto Sans Arabic caption font
+  into `runtime/`, and `desktop/start.ps1` keeps the app running when ffmpeg cannot be downloaded.
+  README.md did not apply (my rewrite of the same section); merged by hand.
+- **Open, by the same rule:** the packaged Windows portable exe still assumes ffmpeg is on PATH. It must
+  provision ffmpeg into the user's app data on first run, or bundle a static build.
+- **Also open:** the launchers download ffmpeg and the font without a checksum. Pin SHA-256 for both the way
+  Node is pinned.

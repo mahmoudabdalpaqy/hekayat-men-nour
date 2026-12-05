@@ -8,42 +8,93 @@ Set-Location $root
 $rt = Join-Path $root 'runtime'
 New-Item -ItemType Directory -Force -Path $rt | Out-Null
 $NodeVer = 'v24.22.3'
-$NodeSha = 'e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f'
+$NodeSha = @{
+  'x64'   = 'e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f'
+  'arm64' = 'b3cc74a295b39d4f273271e96f58c06dd2b35757ca12abec64c7d0598b434f14'
+}
+$nodeArch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
 $port = 3000
 
 function Say($m) { Write-Host $m }
 
+# Unzip helper: Expand-Archive where PowerShell has it, otherwise .NET. No admin either way.
+function Expand-Zip($zip, $dest) {
+  try { Expand-Archive -Path $zip -DestinationPath $dest -Force -ErrorAction Stop; return } catch { }
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $tmp = Join-Path $rt ('unzip-' + [guid]::NewGuid().ToString('N'))
+  [IO.Compression.ZipFile]::ExtractToDirectory($zip, $tmp)
+  New-Item -ItemType Directory -Force -Path $dest | Out-Null
+  Get-ChildItem $tmp | ForEach-Object { Move-Item $_.FullName (Join-Path $dest $_.Name) -Force }
+  Remove-Item $tmp -Recurse -Force
+}
+
 # 1) Portable Node (no install, no admin)
-$nodeDir = Join-Path $rt "node-$NodeVer-win-x64"
+$nodeDir = Join-Path $rt "node-$NodeVer-win-$nodeArch"
 $node = Join-Path $nodeDir 'node.exe'
 if (-not (Test-Path $node)) {
   Say 'First run: downloading Node.js (about 38 MB)...'
   $zip = Join-Path $rt 'node.zip'
-  Invoke-WebRequest "https://nodejs.org/dist/$NodeVer/node-$NodeVer-win-x64.zip" -OutFile $zip
+  $file = "node-$NodeVer-win-$nodeArch.zip"
+  $ok = $false
+  foreach ($u in @("https://nodejs.org/dist/$NodeVer/$file", "https://registry.npmmirror.com/-/binary/node/$NodeVer/$file")) {
+    try { Invoke-WebRequest $u -OutFile $zip -UseBasicParsing -ErrorAction Stop; $ok = $true; break }
+    catch { Say 'That download did not work, trying another copy...' }
+  }
+  if (-not $ok) { throw 'Could not download Node.js. Check the internet and run again.' }
   $h = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-  if ($h -ne $NodeSha) { Remove-Item $zip; throw 'Node download failed the checksum check. Try again.' }
-  Expand-Archive $zip -DestinationPath $rt -Force
-  Remove-Item $zip
+  if ($h -ne $NodeSha[$nodeArch]) { Remove-Item $zip -Force; throw 'The Node.js download failed the checksum check. Try again.' }
+  Expand-Zip $zip $rt
+  Remove-Item $zip -Force
 }
 
-# 2) Portable ffmpeg (needed for video export and image checks)
+# 2) Portable ffmpeg (video export and audio-file checks). Optional: the app runs without it.
 $ffDir = Join-Path $rt 'ffmpeg'
-if (-not $Demo -and -not (Test-Path (Join-Path $ffDir 'bin\ffmpeg.exe'))) {
+$ffExe = Join-Path $ffDir 'bin\ffmpeg.exe'
+if (-not $Demo -and -not (Test-Path $ffExe)) {
   Say 'First run: downloading ffmpeg (about 120 MB, one time)...'
   $zip = Join-Path $rt 'ffmpeg.zip'
-  Invoke-WebRequest 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' -OutFile $zip
-  $tmp = Join-Path $rt 'ffmpeg-tmp'
-  if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
-  Expand-Archive $zip -DestinationPath $tmp -Force
-  $inner = Get-ChildItem $tmp -Directory | Select-Object -First 1
-  if (Test-Path $ffDir) { Remove-Item $ffDir -Recurse -Force }
-  Move-Item $inner.FullName $ffDir
-  Remove-Item $tmp -Recurse -Force
-  Remove-Item $zip
+  $ok = $false
+  foreach ($u in @('https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip', 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip')) {
+    try {
+      Invoke-WebRequest $u -OutFile $zip -UseBasicParsing -ErrorAction Stop
+      $tmp = Join-Path $rt 'ffmpeg-tmp'
+      if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+      Expand-Zip $zip $tmp
+      $inner = Get-ChildItem $tmp -Directory | Select-Object -First 1
+      if (-not $inner) { throw 'unexpected archive layout' }
+      if (Test-Path $ffDir) { Remove-Item $ffDir -Recurse -Force }
+      Move-Item $inner.FullName $ffDir
+      Remove-Item $tmp -Recurse -Force
+      if (Test-Path $ffExe) { $ok = $true; break }
+    } catch { Say 'That ffmpeg download did not work, trying another copy...' }
+  }
+  Remove-Item $zip -Force -ErrorAction SilentlyContinue
+  if (-not $ok) { Say 'Note: ffmpeg could not be downloaded. The app still runs; video export and audio-file checks stay off until it is there.' }
 }
 $env:Path = "$nodeDir;$(Join-Path $ffDir 'bin');$env:Path"
 
-# 3) Dependencies (first run only, needs internet)
+# 2b) Arabic caption font for burned-in captions (Noto Sans Arabic, free). Optional.
+$fontDir = Join-Path $rt 'fonts'
+$fontFile = Join-Path $fontDir 'NotoSansArabic-Regular.ttf'
+if (-not (Test-Path $fontFile)) {
+  try {
+    Say 'First run: downloading the Arabic caption font (about 18 MB)...'
+    $fz = Join-Path $rt 'font.zip'
+    Invoke-WebRequest 'https://github.com/notofonts/arabic/releases/download/NotoSansArabic-v2.013/NotoSansArabic-v2.013.zip' -OutFile $fz -UseBasicParsing -ErrorAction Stop
+    $ftmp = Join-Path $rt 'font-tmp'
+    if (Test-Path $ftmp) { Remove-Item $ftmp -Recurse -Force }
+    Expand-Zip $fz $ftmp
+    New-Item -ItemType Directory -Force -Path $fontDir | Out-Null
+    Get-ChildItem $ftmp -Recurse -Filter *.ttf | ForEach-Object { Copy-Item $_.FullName -Destination $fontDir -Force }
+    Remove-Item $ftmp -Recurse -Force
+    Remove-Item $fz -Force
+  } catch { Say 'Note: the Arabic caption font could not be downloaded; burned-in captions will use a Windows font instead.' }
+}
+if (Test-Path $fontFile) { $env:CAPTION_FONTS_DIR = $fontDir }
+
+# 3) Dependencies (first run only, needs internet). Local embeddings run on the CPU, so the CUDA build of
+#    onnxruntime (hundreds of MB) is skipped: smaller download, no GPU needed.
+$env:ONNXRUNTIME_NODE_INSTALL_CUDA = 'skip'
 if (-not (Test-Path (Join-Path $root 'node_modules\.hekayat-ok'))) {
   Say 'First run: installing the app libraries (a few minutes)...'
   & (Join-Path $nodeDir 'npm.cmd') ci --omit=dev --no-audit --no-fund
