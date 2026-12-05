@@ -58,9 +58,23 @@ jobs:
           exe="$(basename "$(ls release/*.exe | head -n1)")"
           notes=$(printf 'نسخة ويندوز المحمولة %s — بناء تجريبي من الفرع dev/v6.3 (الالتزام %s).\n\n- الملف: %s\n- SHA-256: %s\n- لا تحتاج تثبيتاً ولا صلاحيات مدير. تُنزّل ffmpeg في مجلد المستخدم أول تشغيل.\n- ليست النسخة النهائية: بعض بنود الفيديو والمكتبة العامة ما زالت قيد العمل.' "$version" "${GITHUB_SHA}" "$exe" "$sha")
           # Recreate the release every run so the tag always points at the commit that was actually built.
-          # (gh release create without --target tags the default branch, which is not this build.)
+          # `gh release create --target` alone did NOT move the tag: after run #8 the release said ccfc6ea but the
+          # tag itself still resolved to the default-branch head (ebbceba). So the tag ref is created (or
+          # force-updated) through the API, read back, and the job fails loudly if it is not the built commit.
           gh release delete "$tag" --yes --cleanup-tag >/dev/null 2>&1 || true
-          gh release create "$tag" --target "$GITHUB_SHA" --title "Windows $version (preview)" --notes "$notes" --prerelease
+          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" >/dev/null 2>&1; then
+            printf '{"sha":"%s","force":true}' "$GITHUB_SHA" \
+              | gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${tag}" --input - >/dev/null
+          else
+            printf '{"ref":"refs/tags/%s","sha":"%s"}' "$tag" "$GITHUB_SHA" \
+              | gh api -X POST "repos/${GITHUB_REPOSITORY}/git/refs" --input - >/dev/null
+          fi
+          tag_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" --jq .object.sha)"
+          if [ "$tag_sha" != "$GITHUB_SHA" ]; then
+            echo "tag ${tag} points at ${tag_sha}, expected ${GITHUB_SHA}" >&2
+            exit 1
+          fi
+          gh release create "$tag" --verify-tag --title "Windows $version (preview)" --notes "$notes" --prerelease
           gh release upload "$tag" release/*.exe
           echo "release: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${tag}"
           echo "sha256: ${sha}"
