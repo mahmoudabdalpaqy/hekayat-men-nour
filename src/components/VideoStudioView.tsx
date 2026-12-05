@@ -583,10 +583,13 @@ export function VideoStudioView({
 
   const handleExportMp4 = async () => {
     const scenes = scenesRef.current;
-    if (scenes.length === 0 || !user || !selectedStory) {
+    if (scenes.length === 0 || !user) {
       setError(t('vs_err_no_scenes'));
       return;
     }
+    // A project made from a book summary has no story; its own title stands in.
+    const exportTitle = selectedStory?.title || videoProjects.find((v) => v.id === projectId)?.title || 'حكايات من نور';
+    const exportStoryId = selectedStory?.id || '';
     setExportingMp4(true);
     setError(null);
 
@@ -614,7 +617,7 @@ export function VideoStudioView({
             includeAppLogo,
             channelName,
             includeSourcesOutro,
-            title: selectedStory.title,
+            title: exportTitle,
             showSubtitleBar: !burnCaptions,
           },
           progress: 1,
@@ -647,8 +650,8 @@ export function VideoStudioView({
           {
             id: activeProjId,
             ownerId: user.uid,
-            storyId: selectedStory.id,
-            title: selectedStory.title,
+            storyId: exportStoryId,
+            title: exportTitle,
             mode,
             aspectRatio,
             durationSec,
@@ -674,7 +677,7 @@ export function VideoStudioView({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           projectId: activeProjId,
-          storyId: selectedStory.id,
+          storyId: exportStoryId,
           width: dims.width,
           height: dims.height,
           scenes: renderedSlides,
@@ -690,7 +693,7 @@ export function VideoStudioView({
       setExportedUrl(data.videoUrl);
       await markVideoExported(activeProjId, data.videoUrl);
       await logActivity({
-        action: `تصدير فيديو MP4: ${selectedStory.title}`,
+        action: `تصدير فيديو MP4: ${exportTitle}`,
         targetType: 'video',
         targetId: activeProjId,
         details: `${quality} · ${aspectRatio} · ${data.totalDurationSec} ثانية`,
