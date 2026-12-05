@@ -4,6 +4,7 @@ import { useI18n } from '../i18n';
 import { useAuth } from '../contexts/AuthContext';
 import { useStudioData } from '../contexts/StudioDataContext';
 import { authFetch } from '../lib/apiClient';
+import type { StudioScene } from '../types/studio';
 
 type Status = 'pending' | 'running' | 'done' | 'needs_review' | 'skipped' | 'failed';
 interface Stage { status: Status; detail?: string; error?: string }
@@ -25,10 +26,10 @@ const CHIP: Record<Status, string> = {
 };
 
 /** The 12 production stages of a video, saved on the server so a project survives closing the browser. */
-export function VideoPipelinePanel() {
+export function VideoPipelinePanel({ onOpenStudio }: { onOpenStudio?: (storyId?: string, mode?: 'whiteboard' | 'infographic' | 'storytelling', projectId?: string) => void }) {
   const { t } = useI18n();
   const { user } = useAuth();
-  const { books } = useStudioData();
+  const { books, videoProjects, saveVideoProject } = useStudioData();
   const [projects, setProjects] = useState<Project[]>([]);
   const [options, setOptions] = useState<BookOption[]>([]);
   const [bookId, setBookId] = useState('');
@@ -65,6 +66,30 @@ export function VideoPipelinePanel() {
       const j = (await r.json().catch(() => ({}))) as { error?: string };
       if (!r.ok) throw new Error(j.error || t('vp_err'));
       await load();
+    } catch (e) { setError(e instanceof Error ? e.message : t('vp_err')); } finally { setBusy(null); }
+  };
+
+  // Opens the pipeline's scenes in the studio as an ordinary video project (id vid_<pipeline id>, created once so later
+  // edits in the studio are never overwritten). The studio shows the live preview and does the export.
+  const openInStudio = async (p: Project) => {
+    if (!user) return;
+    const studioId = `vid_${p.id}`;
+    setBusy(`open-${p.id}`); setError(null);
+    try {
+      if (!videoProjects.some((v) => v.id === studioId)) {
+        const r = await authFetch(`/api/video-pipeline/${p.id}`);
+        const full = (await r.json().catch(() => ({}))) as { error?: string; artifacts?: { scenes?: StudioScene[] } };
+        if (!r.ok) throw new Error(full.error || t('vp_err'));
+        const scenes = full.artifacts?.scenes ?? [];
+        if (scenes.length === 0) throw new Error(t('vp_err'));
+        await saveVideoProject({
+          id: studioId, ownerId: user.uid, storyId: '', title: p.title, mode: 'whiteboard', aspectRatio: '16:9',
+          durationSec: scenes.reduce((n, sc) => n + sc.durationSec, 0), quality: '480p', fontFamily: 'IBM Plex Sans Arabic', themeColor: 'whiteboard',
+          voiceName: 'Charon', voiceSpeed: 1, detailLevel: 'balanced', includeAppLogo: true, channelName: 'حكايات من نور',
+          includeSourcesOutro: true, includeBackgroundAudio: false, scenes, exportStatus: 'draft',
+        }, true);
+      }
+      onOpenStudio?.(undefined, 'whiteboard', studioId);
     } catch (e) { setError(e instanceof Error ? e.message : t('vp_err')); } finally { setBusy(null); }
   };
 
@@ -120,6 +145,9 @@ export function VideoPipelinePanel() {
                   {w && (
                     <button type="button" data-testid="vp-approve" disabled={busy !== null} onClick={() => call(p.id, `/api/video-pipeline/${p.id}/stages/${w}/approve`, 'POST')} className="px-3 py-1.5 rounded-lg bg-[#0D5C46] text-white text-xs cursor-pointer disabled:opacity-50">{t('vp_approve', { s: t(`vp_s_${w}`) })}</button>
                   )}
+                  {p.stages.scenes?.status === 'done' || p.stages.scenes?.status === 'needs_review' ? (
+                    <button type="button" data-testid="vp-open-studio" disabled={busy !== null || !onOpenStudio} onClick={() => openInStudio(p)} className="px-3 py-1.5 rounded-lg border border-[#0D5C46] text-[#0D5C46] dark:text-[#34D399] text-xs cursor-pointer disabled:opacity-50">{t('vp_open_studio')}</button>
+                  ) : null}
                   <button type="button" data-testid="vp-run" disabled={busy !== null} onClick={() => call(p.id, `/api/video-pipeline/${p.id}/run`, 'POST')} className="px-3 py-1.5 rounded-lg border border-[#E4E6E1] dark:border-[#243530] text-xs cursor-pointer disabled:opacity-50">{t('vp_run')}</button>
                   <button type="button" data-testid="vp-delete" disabled={busy !== null} onClick={() => call(p.id, `/api/video-pipeline/${p.id}`, 'DELETE')} className="px-3 py-1.5 rounded-lg border border-[#E4E6E1] dark:border-[#243530] text-xs text-red-700 cursor-pointer disabled:opacity-50">{t('vp_delete')}</button>
                 </div>

@@ -264,6 +264,7 @@ export const ar = {
   vp_none: 'لا توجد مشاريع بعد.',
   vp_progress: '{a} من {b} مراحل منتهية',
   vp_approve: 'اعتماد: {s}',
+  vp_open_studio: 'فتح في الاستوديو (معاينة وتصدير)',
   vp_run: 'تشغيل المرحلة التالية',
   vp_delete: 'حذف',
   vp_err: 'تعذر تنفيذ العملية.',

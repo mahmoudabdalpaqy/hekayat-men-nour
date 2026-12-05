@@ -265,6 +265,7 @@ export const en: Record<keyof typeof ar, string> = {
   vp_none: 'No projects yet.',
   vp_progress: '{a} of {b} stages settled',
   vp_approve: 'Approve: {s}',
+  vp_open_studio: 'Open in the studio (preview and export)',
   vp_run: 'Run next stage',
   vp_delete: 'Delete',
   vp_err: 'Could not do that.',

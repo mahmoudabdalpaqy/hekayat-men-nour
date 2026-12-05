@@ -692,6 +692,14 @@ export function VideoStudioView({
 
       setExportedUrl(data.videoUrl);
       await markVideoExported(activeProjId, data.videoUrl);
+      if (activeProjId.startsWith('vid_vp_')) {
+        // A project that came from the video pipeline: exporting is the owner's go-ahead on the preview, and the export is reported so the 12 stages show it.
+        const pid = activeProjId.slice(4);
+        try {
+          await authFetch(`/api/video-pipeline/${pid}/stages/preview/approve`, { method: 'POST' });
+          await authFetch(`/api/video-pipeline/${pid}/stages/export/complete`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ videoUrl: data.videoUrl }) });
+        } catch { /* the video is exported either way; the stage list can be refreshed later */ }
+      }
       await logActivity({
         action: `تصدير فيديو MP4: ${exportTitle}`,
         targetType: 'video',

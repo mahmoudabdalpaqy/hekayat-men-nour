@@ -48,8 +48,17 @@ await click('تسجيل الدخول'); await sleep(4000); await click('مكتب
 await waitFor(`document.querySelectorAll('[data-testid=vp-project]').length>=2`, 20000);
 const after = [await stages(0), await stages(1)]; console.log('after reload:', after.length, 'projects'); console.log(after[0]); console.log(after[1]);
 await shot('/tmp/vpp-2.png');
+// Open the automatic project (second in the list) in the studio: scenes arrive with their citations, quality starts at 480p.
+console.log('open in studio:', await ev(`(()=>{const p=[...document.querySelectorAll('[data-testid=vp-project]')][1];const b=p&&p.querySelector('[data-testid=vp-open-studio]');if(b){b.click();return true}return false})()`));
+await sleep(6000);
+const sceneCount = await ev(`document.querySelectorAll('[data-testid=vs-scene-list] [data-testid=vs-scene]').length`);
+const cites = await ev(`document.querySelectorAll('[data-testid=vs-scene-list] [data-testid=vs-scene-citation]').length`);
+const q = await ev(`[...document.querySelectorAll('select')].find(s=>[...s.options].some(o=>o.value==='480p'))?.value`);
+console.log('studio scenes:', sceneCount, '| with citations:', cites, '| quality select:', q);
+await shot('/tmp/vpp-3.png');
+const okStudio = sceneCount > 0 && sceneCount === cites && q === '480p';
 const okAuto = (a || '').includes('scenes:done') && (a || '').includes('voice:skipped') && (a || '').includes('preview:needs_review') && (a || '').includes('export:pending');
 const okInter = (i0 || '').includes('script:needs_review') && (i1 || '').includes('script:done') && (i1 || '').includes('scenes:needs_review');
 const okReload = after.every((x) => x && x.includes('source:done'));
-console.log(okAuto && okInter && okReload ? 'PASS' : `FAIL auto=${okAuto} interactive=${okInter} reload=${okReload}`);
-chrome.kill(); process.exit(okAuto && okInter && okReload ? 0 : 1);
+console.log(okAuto && okInter && okReload && okStudio ? 'PASS' : `FAIL auto=${okAuto} interactive=${okInter} reload=${okReload} studio=${okStudio}`);
+chrome.kill(); process.exit(okAuto && okInter && okReload && okStudio ? 0 : 1);

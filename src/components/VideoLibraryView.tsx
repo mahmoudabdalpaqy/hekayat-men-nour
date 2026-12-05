@@ -32,7 +32,7 @@ export function VideoLibraryView({ onOpenStudio, onSendToPublishing }: VideoLibr
         </button>
       </div>
 
-      <VideoPipelinePanel />
+      <VideoPipelinePanel onOpenStudio={onOpenStudio} />
 
       {videoProjects.length === 0 ? (
         <div className="bg-white dark:bg-[#16211E] border border-[#E4E6E1] dark:border-[#243530] rounded-xl py-16 px-6 text-center space-y-3">
