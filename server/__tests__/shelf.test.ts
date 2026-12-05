@@ -90,11 +90,24 @@ describe('public book shelf (metadata and a link, never the file)', () => {
     } finally { t.close(); }
   });
 
-  it('book summaries are refused under the zero-cost lock (no summary feature until a model is proven)', async () => {
+  it('book summaries under the zero-cost lock never call a model and never invent a book', async () => {
     const t = await setup();
     try {
+      // The lock is still on, and it still reports itself as on.
+      const z = await t.call('boss', 'GET', '/api/admin/zero-cost');
+      assert.equal(z.j.locked, true, 'zero-cost lock must stay on');
+      assert.deepEqual(z.j.allowExternal, [], 'no external provider may be allowed');
+      // No model path is reachable: an unknown book is a 404, never a summary.
       const r = await t.call('alice', 'POST', '/api/library/book/some-book/summarize');
-      assert.equal(r.status, 403);
+      assert.equal(r.status, 404);
+      assert.equal(r.j?.lines, undefined, 'no summary lines for a book that does not exist');
+      assert.equal(r.j?.method, undefined, 'no summariser name for a book that does not exist');
+      // A bad id is refused before any work.
+      assert.equal((await t.call('alice', 'POST', '/api/library/book/..%2Fetc/summarize')).status, 400);
+      // The lock itself is unchanged: still on, still allowing no external provider.
+      const after = await t.call('boss', 'GET', '/api/admin/zero-cost');
+      assert.equal(after.j.locked, true);
+      assert.deepEqual(after.j.allowExternal, []);
     } finally { t.close(); fs.rmSync(t.tmp, { recursive: true, force: true }); }
   });
 });

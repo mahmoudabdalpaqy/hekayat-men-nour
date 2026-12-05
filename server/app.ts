@@ -45,6 +45,7 @@ import {
   indexUploadedBook,
   loadTenantIndexedBooks,
 } from './libraryStore.ts';
+import { summariseExtractive } from './extractiveSummary.ts';
 import { migrateLegacyDataToTenants } from './migration.ts';
 import { DraftError, DraftStore } from './draftStore.ts';
 import { zeroCostStatus, isZeroCostLocked } from './costPolicy.ts';
@@ -944,10 +945,6 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   // Grounded summary of one of the caller's own indexed books (page-cited, tenant-isolated)
   app.post('/api/library/book/:bookId/summarize', security.requireAuth(), async (req, res) => {
     try {
-      if (isZeroCostLocked()) {
-        res.status(403).json({ error: 'تلخيص الكتب غير متاح: لم يثبت أن أي نموذج يلخص دون اختلاق، وقفل الصفر تكلفة مفعّل.' });
-        return;
-      }
       const auth = req.auth!;
       const { bookId } = req.params;
       if (!isValidSafeId(bookId)) {
@@ -959,6 +956,44 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
         res.status(404).json({ error: 'الكتاب غير موجود في مكتبتك.' });
         return;
       }
+
+      // While the zero-cost lock is on there is no model, so the summary is extractive: sentences copied from the
+      // book, each carrying its page and chunk. Nothing is generated, so nothing can be invented, and it costs
+      // nothing to run. The model path below stays for the day a free local model is wired in.
+      if (isZeroCostLocked()) {
+        const body = (req.body ?? {}) as { fromPage?: unknown; toPage?: unknown; topic?: unknown; maxSentences?: unknown };
+        const asCount = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : undefined);
+        const extractive = summariseExtractive(
+          book.chunks.map((c) => ({
+            chunkId: c.chunkId,
+            text: c.text,
+            pdfPageNumber: c.pdfPageNumber,
+            printedPageNumber: c.printedPageNumber,
+            section: c.section,
+            headings: c.headings,
+          })),
+          {
+            fromPage: asCount(body.fromPage),
+            toPage: asCount(body.toPage),
+            topic: typeof body.topic === 'string' && body.topic.trim() ? body.topic.trim() : undefined,
+            maxSentences: asCount(body.maxSentences) ?? 7,
+          },
+        );
+        registry.touchActivity(auth.uid);
+        res.json({
+          bookId,
+          bookTitle: book.bookTitle,
+          method: extractive.method,
+          lines: extractive.lines,
+          pagesUsed: extractive.pagesUsed,
+          truncated: extractive.truncated,
+          considered: extractive.considered,
+          aiGenerated: false,
+          usage: { tokensUsed: 0, estimatedCostUsd: 0 },
+        });
+        return;
+      }
+
       const result = await summarizeBookGrounded({
         bookTitle: book.bookTitle,
         author: book.author,

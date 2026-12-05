@@ -12,7 +12,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 fs.rmSync(DOWNLOADS, { recursive: true, force: true });
 fs.mkdirSync(DOWNLOADS, { recursive: true });
 
-const app = spawn('xvfb-run', ['-a', 'npx', 'electron', '.', '--no-sandbox', `--remote-debugging-port=${PORT}`], { stdio: ['ignore', 'pipe', 'pipe'] });
+// A fresh data folder every run: the library quota is 10 books, and repeated runs would hit it and poison the check.
+const DATA_DIR = '/tmp/hk-check-data';
+fs.rmSync(DATA_DIR, { recursive: true, force: true });
+const app = spawn('xvfb-run', ['-a', 'npx', 'electron', '.', '--no-sandbox', `--remote-debugging-port=${PORT}`], {
+  stdio: ['ignore', 'pipe', 'pipe'],
+  env: { ...process.env, HEKAYAT_DATA_DIR: DATA_DIR },
+});
 let log = '';
 app.stdout.on('data', (d) => (log += d.toString()));
 app.stderr.on('data', (d) => (log += d.toString()));
@@ -78,13 +84,14 @@ console.log('upload finished:', await waitFor((t) => t.includes(TITLE) && !t.inc
 
 // search the uploaded book
 const searchInput = 'input[placeholder*="كيف استقبل"]';
-await ev(`(()=>{const i=document.querySelector(${JSON.stringify(searchInput)}); i.focus(); i.select(); return i.value})()`);
-for (const ch of [...'غزوة بدر']) {
-  await send('Input.dispatchKeyEvent', { type: 'keyDown', text: ch, unmodifiedText: ch, key: ch });
-  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch });
-  await sleep(80);
-}
+// A real person clicks the field and types: real mouse press, then real text input.
+const box = JSON.parse(await ev(`(()=>{const r=document.querySelector(${JSON.stringify(searchInput)}).getBoundingClientRect(); return JSON.stringify({x:r.x+r.width/2,y:r.y+r.height/2})})()`));
+await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: box.x, y: box.y, button: 'left', clickCount: 1 });
+await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: box.x, y: box.y, button: 'left', clickCount: 1 });
+await sleep(300);
+await send('Input.insertText', { text: 'غزوة بدر' });
 await sleep(700);
+console.log('value after re-render:', await ev(`(async()=>{const before=document.querySelector(${JSON.stringify(searchInput)}).value; const nav=[...document.querySelectorAll('button,a')].find(x=>x.textContent.trim()==='الرئيسية'); if(nav) nav.click(); await new Promise(r=>setTimeout(r,1200)); const back=[...document.querySelectorAll('button,a')].find(x=>x.textContent.trim()==='المكتبة الإسلامية'); if(back) back.click(); await new Promise(r=>setTimeout(r,1500)); const i=document.querySelector(${JSON.stringify(searchInput)}); return JSON.stringify({before, after:i?i.value:null})})()`));
 console.log('field value after typing:', await ev(`document.querySelector(${JSON.stringify(searchInput)}).value`));
 await ev(`(()=>{window.__submits=0; document.addEventListener('submit',()=>{window.__submits++},true); return true})()`);
 console.log('button info:', await ev(`(()=>{const b=[...document.querySelectorAll('button')].find(x=>/بحث دلالي/.test(x.textContent)); if(!b) return 'missing'; const f=b.closest('form'); return JSON.stringify({type:b.type, disabled:b.disabled, inForm:!!f, inputInSameForm:!!(f&&f.querySelector('input[placeholder*="كيف استقبل"]'))})})()`));

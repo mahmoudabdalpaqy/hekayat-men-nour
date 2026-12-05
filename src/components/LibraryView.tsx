@@ -43,8 +43,7 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
   const [searching, setSearching] = useState(false);
   const [searchSummary, setSearchSummary] = useState<string | null>(null);
   const [aiGenerated, setAiGenerated] = useState(false);
-  // Book summaries need an external AI. While the zero-cost lock is on there is no summary feature, so no button.
-  const [summaryAvailable, setSummaryAvailable] = useState(false);
+  // Summaries are extractive: the sentences are copied from the book and each one keeps its page. No model, no cost.
   const aiOff = useAiOff();
   // Personal library organisation: folders, reading place, per-book export. All stored per user on the server.
   const [rdr, setRdr] = useState<{ folders: Array<{ id: string; name: string }>; bookFolders: Record<string, string>; progress: Record<string, { page: number }> }>({ folders: [], bookFolders: {}, progress: {} });
@@ -71,12 +70,19 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
       setTimeout(() => URL.revokeObjectURL(url), 5000);
     } catch (e) { setRdrMsg(e instanceof Error ? e.message : t('rd_err')); }
   };
-  useEffect(() => { fetch('/api/health').then((r) => r.json()).then((h) => setSummaryAvailable(h?.zeroCostLocked === false)).catch(() => setSummaryAvailable(false)); }, []);
   const [insufficientEvidence, setInsufficientEvidence] = useState(false);
   const [searchResults, setSearchResults] = useState<RagMatch[]>([]);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [summarizingId, setSummarizingId] = useState<string | null>(null);
-  const [bookSummary, setBookSummary] = useState<{ title: string; text: string; truncated: boolean; insufficient: boolean } | null>(null);
+  const [bookSummary, setBookSummary] = useState<{
+    bookId: string;
+    title: string;
+    text: string;
+    method: string | null;
+    lines: Array<{ text: string; page: number | null; printedPage: string | null; section: string | null }>;
+    truncated: boolean;
+    insufficient: boolean;
+  } | null>(null);
 
   const [starterBooks, setStarterBooks] = useState<
     Array<{ bookId: string; title: string; author: string; totalPages: number; ready: boolean; sourceName: string; sourceUrl: string; licence: string }>
@@ -121,11 +127,32 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
     setSearchError(null);
     try {
       const res = await authFetch(`/api/library/book/${bookId}/summarize`, { method: 'POST' });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        summary?: string;
+        method?: string;
+        truncated?: boolean;
+        hasInsufficientEvidence?: boolean;
+        lines?: Array<{ text?: string; pdfPageNumber?: number | null; printedPageNumber?: string | number | null; section?: string | null }>;
+      };
       if (!res.ok) throw new Error(data.error || t('lib_err_summary'));
+      // Extractive summary: each line is a sentence from the book with the page it came from.
+      const lines = Array.isArray(data.lines)
+        ? data.lines
+            .filter((l) => typeof l.text === 'string' && l.text.trim() !== '')
+            .map((l) => ({
+              text: String(l.text),
+              page: typeof l.pdfPageNumber === 'number' ? l.pdfPageNumber : null,
+              printedPage: l.printedPageNumber !== null && l.printedPageNumber !== undefined && String(l.printedPageNumber).trim() !== '' ? String(l.printedPageNumber) : null,
+              section: l.section ?? null,
+            }))
+        : [];
       setBookSummary({
+        bookId,
         title: bookTitle,
-        text: data.summary,
+        text: lines.length ? lines.map((l) => l.text).join('\n') : String(data.summary ?? ''),
+        method: typeof data.method === 'string' ? data.method : null,
+        lines,
         truncated: Boolean(data.truncated),
         insufficient: Boolean(data.hasInsufficientEvidence),
       });
@@ -455,7 +482,6 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
                 className="rounded border-[#E4E6E1]"
               />
               <span>{t('lib_f_ocr')}</span>
-              {!summaryAvailable && <span data-testid="lib-summary-off" className="text-amber-800 dark:text-amber-300">{t('lib_summary_off')}</span>}
               {aiOff && <span data-testid="lib-ocr-off" className="text-amber-800 dark:text-amber-300">{t('lib_ocr_off')}</span>}
             </label>
 
@@ -697,14 +723,14 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
                         </select>
                         <button type="button" data-testid="lib-export-json" onClick={() => void exportBook(book.id, 'json')} className="text-xs text-[#0D5C46] dark:text-[#34D399] hover:underline cursor-pointer">{t('lib_export_json')}</button>
                         <button type="button" data-testid="lib-export-txt" onClick={() => void exportBook(book.id, 'txt')} className="text-xs text-[#0D5C46] dark:text-[#34D399] hover:underline cursor-pointer">{t('lib_export_txt')}</button>
-                        {summaryAvailable && <button
+                        <button
                           type="button"
                           disabled={summarizingId === book.id}
                           onClick={() => void summarizeBook(book.id, book.title)}
                           className="text-xs font-medium text-[#0D5C46] dark:text-[#34D399] hover:underline cursor-pointer disabled:opacity-50"
                         >
                           {summarizingId === book.id ? t('summarizing') : t('lib_summarize')}
-                        </button>}
+                        </button>
                         <button
                           type="button"
                           onClick={() => deleteBookRecord(book.id)}
@@ -781,14 +807,14 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
                   >
                     {t('browse')}
                   </button>
-                  {summaryAvailable && <button
+                  <button
                     type="button"
                     disabled={!b.ready || summarizingId === b.bookId}
                     onClick={() => void summarizeBook(b.bookId, b.title)}
                     className="text-xs font-medium text-[#0D5C46] dark:text-[#34D399] hover:underline cursor-pointer disabled:opacity-50"
                   >
                     {summarizingId === b.bookId ? t('summarizing') : t('summarize_short')}
-                  </button>}
+                  </button>
                   <a href={b.sourceUrl} target="_blank" rel="noreferrer" className="text-xs underline opacity-70" title={b.licence}>
                     {t('lib_source_license')}
                   </a>
@@ -800,11 +826,35 @@ export function LibraryView({ onOpenPage }: LibraryViewProps) {
         {bookSummary && (
           <div className="mt-4 rounded-lg border border-[#E4E6E1] p-4 text-sm leading-7 dark:border-[#243530]">
             <p className="mb-1 font-bold">{t('lib_summary_of')}: {bookSummary.title}</p>
-            <p className="whitespace-pre-wrap">{bookSummary.text}</p>
-            {bookSummary.truncated && (
-              <p className="mt-2 text-xs text-amber-700">{t('lib_summary_partial')}</p>
+            {bookSummary.lines.length > 0 ? (
+              <ol data-testid="lib-summary-lines" className="list-decimal space-y-2 ps-5">
+                {bookSummary.lines.map((l, i) => (
+                  <li key={`${i}-${l.page ?? 'x'}`}>
+                    <span>{l.text}</span>
+                    <span className="ms-2 inline-flex flex-wrap items-center gap-2 text-xs opacity-80">
+                      {l.page !== null && <span className="tabular-nums">{t('lib_pdf_page', { n: l.page })}</span>}
+                      {l.printedPage !== null && <span>{t('lib_printed_page')}: {l.printedPage}</span>}
+                      {l.page !== null && (
+                        <button
+                          type="button"
+                          data-testid="lib-summary-open-page"
+                          onClick={() => onOpenPage(bookSummary.bookId, l.page as number)}
+                          className="font-medium text-[#0D5C46] dark:text-[#34D399] hover:underline cursor-pointer"
+                        >
+                          {t('lib_open_page')}
+                        </button>
+                      )}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="whitespace-pre-wrap">{bookSummary.text}</p>
             )}
-            <p className="mt-2 text-xs opacity-70">{t('lib_summary_note')}</p>
+            {bookSummary.truncated && (
+              <p className="mt-2 text-xs text-amber-700">{bookSummary.lines.length ? t('lib_summary_trimmed') : t('lib_summary_partial')}</p>
+            )}
+            <p className="mt-2 text-xs opacity-70" data-testid="lib-summary-method">{bookSummary.method ? t('lib_summary_extractive_note') : t('lib_summary_note')}</p>
           </div>
         )}
       </section>

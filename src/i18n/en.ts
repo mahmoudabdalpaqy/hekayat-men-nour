@@ -171,6 +171,8 @@ export const en: Record<keyof typeof ar, string> = {
   summarize_short: 'Summarize',
   lib_source_license: 'Source and license',
   lib_summary_partial: 'The summary covers only the first parts of the book because of free-tier limits.',
+  lib_summary_extractive_note: 'Extractive summary: every line is copied verbatim from the book text and carries its page number. No model writes anything of its own, so if a line reads oddly, open its page.',
+  lib_summary_trimmed: 'Trimmed summary: the most important sentences only, not the whole book.',
   lib_summary_note: 'Automatic summary from the book text only; numbers like [p. N] are PDF pages. Check the original before any publishing.',
   lib_volume: 'Volume {n}',
   lib_pdf_page: 'PDF page: {n}',
