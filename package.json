@@ -99,6 +99,7 @@
       "tsconfig.json",
       "firebase-applet-config.json",
       "data/starter/**/*",
+      "desktop/starter-bundle/**/*",
       "node_modules/**/*"
     ],
     "win": {

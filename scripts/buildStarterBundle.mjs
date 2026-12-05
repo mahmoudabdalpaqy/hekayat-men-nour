@@ -11,6 +11,25 @@ const META = 'data/starter/manifest.json';
 const OUT = process.argv[2] ?? 'public/starter';
 fs.mkdirSync(OUT, { recursive: true });
 
+// A clean checkout (CI, or the owner's new machine) has no data folder: the books are generated data, not
+// source. The bundle that was built from them is committed in desktop/starter-bundle, so a build machine
+// without the source copies that one instead of failing. Same bytes, same manifest.
+if (!fs.existsSync(SRC) || !fs.existsSync(META)) {
+  const FALLBACK = 'desktop/starter-bundle';
+  if (!fs.existsSync(FALLBACK)) {
+    console.error(`No starter source (${SRC}) and no committed bundle (${FALLBACK}). The app would ship with no books, so this build stops here.`);
+    process.exit(1);
+  }
+  const files = fs.readdirSync(FALLBACK).filter((f) => f.endsWith('.json'));
+  if (files.length === 0) {
+    console.error(`${FALLBACK} exists but has no .json bundle files. Refusing to build an app with no books.`);
+    process.exit(1);
+  }
+  for (const f of files) fs.copyFileSync(`${FALLBACK}/${f}`, `${OUT}/${f}`);
+  console.log(`Starter source not on this machine: copied ${files.length} committed bundle files from ${FALLBACK} to ${OUT}.`);
+  process.exit(0);
+}
+
 const KEEP = new Set(['chunkId', 'pdfPageNumber', 'printedPageNumber', 'text', 'headings', 'headingTexts', 'section']);
 let raw = 0, gz = 0, books = 0, chunks = 0;
 const manifest = [];
