@@ -638,3 +638,7 @@ exact old bytes, `migration-log.json`. Tests: schemaMigrations 13/13 (new: prech
 backup, backup holds old bytes, mid-way throw rolled back and retried, verifyAfter catches bad data, backup path outside
 data folder refused). tsc clean. Real data not touched: the only shipped migration (v1) writes nothing.
 Account-data browser script: several probes returned undefined, so delete is not re-proven in a browser (see audit).
+
+## 20:46 - Release for feaf98e
+Run 47554388717: build success, clean-install-test success. Tag win-6.3.0 = feaf98ee2b72fdfad6491a05a6a7b49b24f1d3d0, asset 231,214,270 bytes,
+sha256 8a569f16aa8ff758756fcad0fd079d347c71572f8bc020abb56ef8634fadeb27 (re-downloaded, matched the release notes).
