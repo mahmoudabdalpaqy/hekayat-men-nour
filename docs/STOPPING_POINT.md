@@ -408,3 +408,11 @@ Seen but not fixed: the demo starter book's OCR text is poor in places, and sinc
 scenes inherit that wording verbatim. A cleaner text source is a data question, not a code one.
 
 Gates: tsc clean, eslint clean, 377/377 tests, build:standalone ok.
+
+## 2026-12-05 16:28 — the Windows build publishes its own public download link
+
+The workflow built `hekayat-windows` as a private artifact only, so there was nothing to hand out. It now
+attaches the exe to a release tag named after the version (`win-6.3.0`), with the SHA-256 in the notes and
+`--prerelease` set, using the runner's own token (`contents: write`). Re-running the workflow replaces the asset
+instead of piling up copies (`gh release upload --clobber`). Not yet exercised on the runner: the next push
+triggers it, and the run log must show the release URL before this counts as done.

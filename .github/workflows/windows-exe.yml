@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -42,3 +42,23 @@ jobs:
           name: hekayat-windows
           path: release/*.exe
           retention-days: 30
+
+      # A public download link the owner can hand out: the exe is attached to a release tag named after the
+      # version in package.json (win-6.3.0). Re-running the workflow replaces the asset in place (--clobber)
+      # instead of piling up duplicates. The notes carry the SHA-256 so a download can be checked.
+      - name: Publish the exe as a public release asset
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          tag="win-${version}"
+          sha="$(sha256sum release/*.exe | awk '{print $1}')"
+          exe="$(basename "$(ls release/*.exe | head -n1)")"
+          notes=$(printf 'نسخة ويندوز المحمولة %s — بناء تجريبي من الفرع dev/v6.3 (الالتزام %s).\n\n- الملف: %s\n- SHA-256: %s\n- لا تحتاج تثبيتاً ولا صلاحيات مدير. تُنزّل ffmpeg في مجلد المستخدم أول تشغيل.\n- ليست النسخة النهائية: بعض بنود الفيديو والمكتبة العامة ما زالت قيد العمل.' "$version" "${GITHUB_SHA}" "$exe" "$sha")
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --title "Windows $version (preview)" --notes "$notes" --prerelease
+          gh release upload "$tag" release/*.exe --clobber
+          gh release edit "$tag" --notes "$notes"
+          echo "release: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${tag}"
+          echo "sha256: ${sha}"
