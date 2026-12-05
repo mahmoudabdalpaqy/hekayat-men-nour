@@ -69,6 +69,17 @@ await clickT('[data-testid=enc-verify]'); await sleep(1500);
 list = (await api('/api/admin/encyclopedia')).entries;
 check('author/editor cannot verify own entry: ' + await txt('[data-testid=enc-msg]'), list[0].verification === 'draft');
 
+// relation: a second entry related to the first
+await clickT('[data-testid=enc-new]'); await sleep(400);
+await setValue('[data-testid=ee-title]', 'أبو سفيان'); await setValue('[data-testid=ee-kind]', 'person'); await setValue('[data-testid=ee-summary]', 'من قريش.');
+await setValue('[data-testid=ee-claim-text]', 'شهد غزوة بدر مع قريش.'); await setValue('[data-testid=ee-claim-stitle]', 'السيرة'); await setValue('[data-testid=ee-claim-surl]', 'https://example.org/x');
+await clickT('[data-testid=ee-add-relation]'); await sleep(300);
+await setValue('[data-testid=ee-rel-target]', entryId); await setValue('[data-testid=ee-rel-kind]', 'participated_in'); await sleep(300);
+await clickT('[data-testid=ee-save]'); await sleep(2000);
+list = (await api('/api/admin/encyclopedia')).entries;
+const person = list.find((e) => e.title === 'أبو سفيان');
+check('entry saved with a relation to another entry', person && person.relations.length === 1 && person.relations[0].entryId === entryId && person.relations[0].kind === 'participated_in');
+
 // ---- academy: course editor
 await setValue('[data-testid=acd-f-title]', 'مسار التجربة'); await setValue('[data-testid=acd-f-lesson]', 'الدرس الأول');
 await setValue('[data-testid=acd-f-body]', 'نص الدرس الأول.'); await setValue('[data-testid=acd-f-srctitle]', 'السيرة'); await setValue('[data-testid=acd-f-srcurl]', 'https://example.org/sira');

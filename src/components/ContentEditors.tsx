@@ -10,6 +10,7 @@ export interface Claim { id?: string; kind: string; text: string; sources: Sourc
 export interface EntryDraft {
   id?: string; kind: string; title: string; aliases?: string[]; summary: string; claims: Claim[];
   dates?: { label: string; hijri?: string | null; gregorian?: string | null; source: Source }[];
+  relations?: { entryId: string; kind: string }[];
 }
 export interface LessonDraft { id?: string; title: string; body: string; sources: Source[] }
 export interface QuestionDraft {
@@ -48,7 +49,9 @@ async function send(url: string, method: string, body: unknown): Promise<{ ok: b
 }
 
 /** Create or edit an encyclopedia entry by hand: kind, title, aliases, definition, claims with sources, dates. */
-export function EntryEditor({ entry, onSaved, onCancel }: { entry?: EntryDraft; onSaved: () => void; onCancel?: () => void }) {
+const REL_KINDS = ['teacher_of', 'student_of', 'took_place_in', 'participated_in', 'wrote', 'about', 'same_as'] as const;
+
+export function EntryEditor({ entry, others = [], onSaved, onCancel }: { entry?: EntryDraft; others?: { id: string; title: string }[]; onSaved: () => void; onCancel?: () => void }) {
   const { t } = useI18n();
   const [kind, setKind] = useState(entry?.kind ?? 'term');
   const [title, setTitle] = useState(entry?.title ?? '');
@@ -56,6 +59,7 @@ export function EntryEditor({ entry, onSaved, onCancel }: { entry?: EntryDraft; 
   const [summary, setSummary] = useState(entry?.summary ?? '');
   const [claims, setClaims] = useState<Claim[]>(entry?.claims?.length ? entry.claims : [{ kind: 'fact', text: '', sources: [blankSource()] }]);
   const [dates, setDates] = useState(entry?.dates ?? []);
+  const [relations, setRelations] = useState(entry?.relations ?? []);
   const [msg, setMsg] = useState<string | null>(null);
   const setClaim = (i: number, c: Claim) => setClaims(claims.map((x, j) => (j === i ? c : x)));
   const save = async () => {
@@ -63,6 +67,7 @@ export function EntryEditor({ entry, onSaved, onCancel }: { entry?: EntryDraft; 
       kind, title, summary,
       aliases: aliases.split(/[،,]/).map((a) => a.trim()).filter(Boolean),
       claims: claims.filter((c) => c.text.trim() || c.sources.some((s) => s.title.trim())).map((c) => ({ ...(c.id ? { id: c.id } : { id: `c${Math.random().toString(36).slice(2, 9)}` }), kind: c.kind, text: c.text, sources: c.sources.filter((s) => s.title.trim()).map(cleanSource) })),
+      relations: relations.filter((r) => r.entryId),
       dates: dates.filter((d) => d.label.trim()).map((d) => ({ label: d.label, hijri: d.hijri || null, gregorian: d.gregorian || null, source: cleanSource(d.source) })),
     };
     const r = entry?.id ? await send(`/api/admin/encyclopedia/${entry.id}`, 'PUT', body) : await send('/api/admin/encyclopedia', 'POST', body);
@@ -100,6 +105,19 @@ export function EntryEditor({ entry, onSaved, onCancel }: { entry?: EntryDraft; 
         </div>
       ))}
       <button type="button" className={btn} onClick={() => setDates([...dates, { label: '', hijri: '', gregorian: '', source: blankSource() }])}>{t('ed_add_date')}</button>
+      {relations.map((r, i) => (
+        <div key={i} data-testid="ee-relation" className="grid grid-cols-3 gap-1 border-t pt-1">
+          <select data-testid="ee-rel-target" className={inp} value={r.entryId} onChange={(e) => setRelations(relations.map((x, j) => (j === i ? { ...x, entryId: e.target.value } : x)))}>
+            <option value="">{t('ed_rel_pick')}</option>
+            {others.filter((o) => o.id !== entry?.id).map((o) => <option key={o.id} value={o.id}>{o.title}</option>)}
+          </select>
+          <select data-testid="ee-rel-kind" className={inp} value={r.kind} onChange={(e) => setRelations(relations.map((x, j) => (j === i ? { ...x, kind: e.target.value } : x)))}>
+            {REL_KINDS.map((k) => <option key={k} value={k}>{t(`ed_rel_${k}` as never)}</option>)}
+          </select>
+          <button type="button" className={btn} onClick={() => setRelations(relations.filter((_, j) => j !== i))}>{t('ed_remove')}</button>
+        </div>
+      ))}
+      <button type="button" data-testid="ee-add-relation" className={btn} onClick={() => setRelations([...relations, { entryId: '', kind: 'about' }])}>{t('ed_add_relation')}</button>
       <p className="text-xs text-[#5E6D66] dark:text-[#98ABA3]">{t('ed_entry_note')}</p>
       <div className="flex gap-2">
         <button type="button" data-testid="ee-save" className={btn} onClick={() => void save()}>{t('ed_save')}</button>

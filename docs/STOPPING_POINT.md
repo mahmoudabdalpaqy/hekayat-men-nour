@@ -620,10 +620,10 @@ forgetting resets), `POST /api/academy/flashcards/:id/review`, flashcards list r
 count, state per user in `academy-cards.json`, removed on account delete, included in account export.
 UI: `src/components/ContentEditors.tsx` (EntryEditor, CourseEditor, QuestionForm), learner review buttons and essay prompts.
 Proof: unit tests (academy 16, encyclopedia +1; full suite 440/440, tsc and lint clean) and `scripts/editors-browser.mjs`
-in real headless Chrome: PASS 17 checks (refusal without a source, save, edit back to draft, own-edit verify refused,
+in real headless Chrome: PASS 18 checks (incl. relation) (refusal without a source, save, edit back to draft, own-edit verify refused,
 lesson add/move/remove, essay add, approved question edited -> draft and hidden from learners, card due -> remembered ->
 scheduled, saved per user, in export). Demo has one account: the second reviewer is written into the store files;
 the real two-person path is unit-tested only. Screenshots /downloads/ed-1..3.
-Not built: relations editor in the entry form (relations still API-only), dates have no per-date reviewer rule beyond the
+Not built: dates have no per-date reviewer rule beyond the
 entry's, no course reordering of questions, essays are self-marked (not graded).
 Plain-Arabic status page for Mahmoud: `docs/حالة_التطبيق_ببساطة.md`.
