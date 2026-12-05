@@ -15,6 +15,7 @@ import multer from 'multer';
 import { partDiskStorage } from './partStorage.ts';
 import path from 'path';
 import { importCommonsImage, searchCommons } from './commons.ts';
+import { discoverBooks } from './bookDiscovery.ts';
 import { extractGroundedTimeline } from './timeline.ts';
 import { listStarterBooks } from './starterLibrary.ts';
 import {
@@ -198,7 +199,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   app.use('/api', createRateLimiter({ windowMs: 60_000, max: 600 }));
   const heavyLimit = createSharedRateLimiter({ windowMs: 60_000, max: 30, fallbackMax: 10, scope: 'heavy', store: trustedFs });
   const heavyUserLimit = createUserRateLimiter({ windowMs: 60_000, max: 30 });
-  const HEAVY_ROUTES: Array<string | RegExp> = ['/api/account/export', '/api/library/search', '/api/stories/generate', '/api/studio/scenes', '/api/studio/tts', '/api/studio/export-mp4', '/api/library/timeline', '/api/commons/search', '/api/commons/import', '/api/library/upload', '/api/studio/upload-audio', '/api/stories/verify', /^\/api\/library\/book\/[^/]+\/summarize$/];
+  const HEAVY_ROUTES: Array<string | RegExp> = ['/api/account/export', '/api/library/search', '/api/stories/generate', '/api/studio/scenes', '/api/studio/tts', '/api/studio/export-mp4', '/api/library/timeline', '/api/commons/search', '/api/commons/import', '/api/discovery/search', '/api/library/upload', '/api/studio/upload-audio', '/api/stories/verify', /^\/api\/library\/book\/[^/]+\/summarize$/];
   for (const route of HEAVY_ROUTES) {
     app.use(route, heavyLimit);
   }
@@ -1166,6 +1167,24 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
       res.json({ results: await searchCommons(q) });
     } catch (err) {
       res.status(502).json({ error: publicMessage(err, 'تعذر البحث في Wikimedia Commons.') });
+    }
+  });
+
+  // Book discovery (mandate 8.3): free legal sources only, every result carrying its licence and what it allows.
+  // The adapters fetch through the URL guard (https, host allowlist, public DNS only, manual redirects), so a
+  // search can never be turned into a request to a local or private address.
+  app.get('/api/discovery/search', security.requireAuth(), async (req, res) => {
+    try {
+      const q = (k: string) => (typeof req.query[k] === 'string' ? String(req.query[k]).slice(0, 120) : undefined);
+      const query = { title: q('title'), author: q('author'), subject: q('subject'), language: q('language'), limit: Math.min(Number(req.query.limit) || 10, 20) };
+      if (!query.title && !query.author && !query.subject) {
+        res.status(400).json({ error: 'اكتب عنواناً أو مؤلفاً أو موضوعاً للبحث.' });
+        return;
+      }
+      const out = await discoverBooks(query);
+      res.json(out);
+    } catch (err) {
+      res.status(502).json({ error: publicMessage(err, 'تعذر البحث في مصادر الكتب.') });
     }
   });
 

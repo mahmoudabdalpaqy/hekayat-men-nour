@@ -478,3 +478,28 @@ Two things the demo run taught that a unit test would not: the shelf can only of
 fresh account has an empty picker until a book is uploaded (the script now uploads one first), and the admin
 review list keeps approved and published rows, so "the row left the list" is not a valid success signal - the
 row's own state is.
+
+## 2026-12-05 18:10 — the book discovery engine (mandate 8.3), server side
+
+`server/bookDiscovery.ts` gives the mandate's `BookDiscoveryAdapter` shape with three free sources, no key and no
+model: the bundled OpenITI catalogue (works with no network at all), Gutendex/Project Gutenberg (public domain,
+real full-text links) and Open Library (catalogue metadata and borrow-only records). Search is by title, author,
+subject and language.
+
+The part that matters is rights. `classifyRights` maps the source's own licence and copyright flags to exactly
+one of the four states the mandate names - downloadable, readable only, metadata only, needs purchase or
+permission - and a download is only ever allowed when the licence permits it AND a full-text link exists. The
+narrower right wins: the OpenITI licence says both "public domain" and "no commercial use", and the engine reads
+that as readable only, not as a free download. An adapter that fails is reported in `adapters[]` with its error
+instead of disappearing, so a partial answer never looks like a complete one.
+
+`server/urlGuard.ts` is the SSRF boundary: https only, no credentials, no odd ports, a per-adapter host allowlist,
+every DNS answer checked for loopback/link-local/private/CGNAT addresses (including IPv4-mapped IPv6), redirects
+followed by hand so each hop is re-checked, and an oversized body refused rather than truncated.
+
+Proven: 23 new tests (`bookDiscovery.test.ts`) - rights mapping, all three adapters against fixtures, adapter
+failure reporting, de-duplication, and the guard against http, credentials, foreign hosts, private DNS answers,
+private IP literals, a redirect to 127.0.0.1, an oversized body and a redirect loop. Gates: tsc clean, eslint
+clean, 407/407 tests.
+
+NOT done yet: the search UI inside the app and a browser proof of it.
