@@ -92,7 +92,7 @@ export interface ValidationProblem {
   message: string;
 }
 
-function sourceIsOpenable(s: SourceRef): boolean {
+export function sourceIsOpenable(s: SourceRef): boolean {
   if (!s || typeof s.title !== 'string' || !s.title.trim()) return false;
   const hasPage = typeof s.page === 'string' && s.page.trim().length > 0;
   const hasUrl = typeof s.url === 'string' && /^https?:\/\//i.test(s.url);
