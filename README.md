@@ -21,6 +21,32 @@ View your app in AI Studio: https://ai.studio/apps/a801f5ff-554b-45b0-add7-6926a
 ## Demo mode (V5.2, local only)
 Try the whole UI without Google or Firebase: `npm ci && npm run demo`, then open http://127.0.0.1:3100 and press the sign-in button. A fake admin user is used, data lives in your browser (localStorage), the server listens on 127.0.0.1 only, and `DEMO_MODE=1` is refused when `NODE_ENV=production`. The normal build never contains the demo code paths (they are swapped in only by `vite build --mode demo`). Not available in demo: Gemini features without `GEMINI_API_KEY`, server-side story verification/approval (needs trusted Firestore), Firestore rules.
 
+## Desktop app (the primary environment)
+
+The Windows app is the main way to run this: it starts the full local server on 127.0.0.1 and gives every
+feature (PDF/DOCX/OCR indexing, search, reader, export, video). No account and no network are needed.
+
+- Dev window on this machine: `npm run build:standalone && npx electron .` (on a headless Linux box:
+  `xvfb-run -a npx electron . --no-sandbox`).
+- Windows portable exe: built by the `windows-exe` GitHub Actions workflow on a `windows-latest` runner
+  and uploaded as the `hekayat-windows` artifact. It is not built locally (cross-building needs Wine).
+- A real-window check of the app (login, library, search, reader, screenshot) is scripted:
+  `node scripts/electron-reader-check.mjs`.
+
+## Android app (standalone, no server)
+
+The APK bundles the web build and keeps the library on the device (IndexedDB), so it works offline:
+`npm run build:standalone && npx cap sync android`, then build with Gradle (CI does this in the
+`android-apk` workflow and signs it with the release key). The three starter books ship inside the app as
+text and are indexed on first launch; search on the phone is lexical (no model), while the desktop app
+also does semantic search. Details and what is still unmeasured: `docs/ON_DEVICE_ARCHITECTURE.md`.
+
+## Tests
+
+- `npm test` - full suite (currently 299 tests) on the server/engine code.
+- `npm run check` - TypeScript + ESLint, both must be clean.
+- `npm run build:standalone` - the no-server web build the APK and the desktop shell both use.
+
 ## Windows one-click (no install, no admin)
 
 - `Start-Demo.bat`: quick try with a fake login, no keys. Opens in an app window on 127.0.0.1 only.
