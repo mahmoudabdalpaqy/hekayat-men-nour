@@ -74,7 +74,7 @@ import { parseTrustProxy } from './runtimeConfig.ts';
 import { createTrustedFirestore, FirestoreUnavailableError, type TrustedFirestore } from './firestoreServer.ts';
 import { ApprovalError, applyReviewDecision, loadStoryForVerification, saveVerificationResult } from './storyApproval.ts';
 import { createScanGuard, ScanGuardError, type ScanGuard } from './scanGuard.ts';
-import { ImageApprovalError, inspectImageDataUrl, scanAndApprove, verifyApproval, type ImageScanner } from './imageApproval.ts';
+import { ImageApprovalError, inspectImageDataUrl, issueAttestedApproval, ownerAttestationEnabled, scanAndApprove, verifyApproval, DEPICTION_SCAN_UNAVAILABLE_MESSAGE, type ImageScanner, type OwnerAttestation } from './imageApproval.ts';
 import { EncyclopediaStore, EncyclopediaError, ENTRY_KINDS, applyReview, draftEntryFromBookPage, newEntryId, type EncyclopediaEntry, type EntryKind } from './encyclopedia.ts';
 import { AcademyStore, AcademyError, applyCourseEdit, cardIsDue, approveQuestion, gradeAttempt, learnerView, newAcademyId, type Course, type Question, type Lesson } from './academy.ts';
 import { buildContentSummary } from './contentSummary.ts';
@@ -2016,17 +2016,38 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   app.post('/api/studio/approve-frame', security.requireAuth(), async (req, res) => {
     try {
       const auth = req.auth!;
-      const { pngDataUrl } = req.body as { pngDataUrl?: unknown };
+      const { pngDataUrl, attestation } = req.body as { pngDataUrl?: unknown; attestation?: Partial<OwnerAttestation> };
       // Cheap per-UID request limit first, before decoding with ffmpeg
       await scanGuard.rate(auth.uid);
       const img = await inspectImageDataUrl(pngDataUrl);
-      const approved = await scanAndApprove(img, auth.uid, 'canvas-frame', options?.imageScanner, process.env, scanGuard);
-      registry.recordOperationalEvent({ uid: auth.uid, type: 'image_approved', details: approved.sha256.slice(0, 16) });
-      res.json({ approvalToken: approved.token, expiresAt: approved.expiresAt, sha256: approved.sha256 });
+      const att: OwnerAttestation | null =
+        attestation && attestation.noImportedImage === true && Array.isArray(attestation.sceneNumbers)
+          ? { noImportedImage: true, sceneNumbers: attestation.sceneNumbers.filter((n): n is number => Number.isInteger(n) && n > 0).slice(0, 40) }
+          : null;
+      try {
+        const approved = await scanAndApprove(img, auth.uid, 'canvas-frame', options?.imageScanner, process.env, scanGuard);
+        registry.recordOperationalEvent({ uid: auth.uid, type: 'image_approved', details: approved.sha256.slice(0, 16) });
+        res.json({ approvalToken: approved.token, expiresAt: approved.expiresAt, sha256: approved.sha256 });
+      } catch (e) {
+        // The scan could not run (no vision provider under the zero-cost lock). An owner attestation covers ONLY
+        // frames drawn by the app with no imported image, is recorded, and is off unless the owner turned it on.
+        const scanFailed = e instanceof ImageApprovalError && e.code === 'IMAGE_SCAN_FAILED';
+        if (!scanFailed || !att || !ownerAttestationEnabled()) throw e;
+        const attested = issueAttestedApproval(img, auth.uid, 'canvas-frame', att);
+        registry.recordOperationalEvent({
+          uid: auth.uid,
+          type: 'image_attested',
+          details: `scenes ${att.sceneNumbers.join(',')} no-imported-image sha ${img.sha256.slice(0, 16)} at ${new Date().toISOString()}` ,
+        });
+        res.json({ approvalToken: attested.token, expiresAt: attested.expiresAt, sha256: img.sha256, attested: true, attestedScenes: att.sceneNumbers });
+      }
     } catch (err) {
       if (err instanceof ImageApprovalError) {
         if (req.auth?.uid && err.code === 'IMAGE_SCAN_FAILED') {
           registry.recordOperationalEvent({ uid: req.auth.uid, type: 'image_rejected', details: err.code });
+          // Say why export cannot run, in plain Arabic, instead of a bare scan refusal.
+          res.status(422).json({ error: DEPICTION_SCAN_UNAVAILABLE_MESSAGE, code: err.code });
+          return;
         }
         if (err.retryAfterSec) res.setHeader('Retry-After', String(err.retryAfterSec));
         res.status(err.status).json({ error: err.message, code: err.code });

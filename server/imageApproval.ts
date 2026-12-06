@@ -24,6 +24,25 @@ const execFileAsync = promisify(execFile);
 export type ImageSource = 'canvas-frame' | 'commons-import';
 export type ImageScanner = (image: Buffer, mime: string) => Promise<{ ok: boolean; reason: string }>;
 
+/**
+ * Owner attestation for code-drawn frames, OFF unless the owner turns it on (DEPICTION_OWNER_ATTESTATION=on).
+ * The owner's rule about images is his, set for religious reasons, so this is never on by default.
+ */
+export function ownerAttestationEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.DEPICTION_OWNER_ATTESTATION === 'on';
+}
+
+export interface OwnerAttestation {
+  /** The owner states the frame was drawn by the app (text and shapes) and carries no imported image. */
+  noImportedImage: boolean;
+  /** 1-based scene numbers the statement covers, recorded so the decision is auditable. */
+  sceneNumbers: number[];
+}
+
+/** Shown when the depiction scan cannot run and the owner has not allowed an attestation. */
+export const DEPICTION_SCAN_UNAVAILABLE_MESSAGE =
+  'لا يمكن تصدير الفيديو الآن: فحص الصور (عدم التجسيد) يحتاج مزوّد رؤية، وهو مقفول في وضع صفر التكلفة. المشاهد التي يرسمها البرنامج بنفسه (نص وأشكال، بدون أي صورة مستوردة) يمكن تصديرها لو سمح المالك بشهادة المشاهد المرسومة؛ وأي مشهد فيه صورة مستوردة يظل محتاجاً الفحص.';
+
 export class ImageApprovalError extends Error {
   constructor(public status: number, message: string, public code: string, public retryAfterSec?: number) {
     super(message);
@@ -118,6 +137,33 @@ export function issueApproval(
   return { token: `${payload}.${sign(payload, env)}`, expiresAt: new Date(body.exp).toISOString() };
 }
 
+/**
+ * Issues an approval that records the owner's own statement instead of a scan. Only reachable when
+ * ownerAttestationEnabled() is on; the token itself carries the statement so a later verification can refuse it
+ * once the owner turns the setting off.
+ */
+export function issueAttestedApproval(
+  img: { sha256: string },
+  ownerId: string,
+  source: ImageSource,
+  attestation: OwnerAttestation,
+  env: NodeJS.ProcessEnv = process.env,
+  now = Date.now()
+): { token: string; expiresAt: string } {
+  const body = {
+    v: 1,
+    h: img.sha256,
+    o: ownerId,
+    s: source,
+    scan: 'owner-attested',
+    att: { noImportedImage: true, sceneNumbers: attestation.sceneNumbers },
+    iat: now,
+    exp: now + APPROVAL_TTL_MS,
+  };
+  const payload = b64(JSON.stringify(body));
+  return { token: `${payload}.${sign(payload, env)}`, expiresAt: new Date(body.exp).toISOString() };
+}
+
 /** True only if the token is genuine, unexpired, for this user, and for exactly these image bytes. */
 export function verifyApproval(
   token: unknown,
@@ -138,13 +184,15 @@ export function verifyApproval(
   const a = Buffer.from(sig);
   const e = Buffer.from(expected);
   if (a.length !== e.length || !crypto.timingSafeEqual(a, e)) return { ok: false, reason: 'signature' };
-  let body: { v?: number; h?: string; o?: string; scan?: string; exp?: number };
+  let body: { v?: number; h?: string; o?: string; scan?: string; exp?: number; att?: { noImportedImage?: boolean; sceneNumbers?: number[] } };
   try {
     body = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
   } catch {
     return { ok: false, reason: 'malformed' };
   }
-  if (body.v !== 1 || body.scan !== 'passed') return { ok: false, reason: 'not-passed' };
+  const scanOk =
+    body.scan === 'passed' || (body.scan === 'owner-attested' && ownerAttestationEnabled(env));
+  if (body.v !== 1 || !scanOk) return { ok: false, reason: 'not-passed' };
   if (typeof body.exp !== 'number' || body.exp < now) return { ok: false, reason: 'expired' };
   if (body.o !== ownerId) return { ok: false, reason: 'other-owner' };
   if (body.h !== sha256Hex(imageBytes)) return { ok: false, reason: 'changed' };

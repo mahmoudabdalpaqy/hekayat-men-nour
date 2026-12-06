@@ -128,7 +128,8 @@ export type OperationalEventType =
   | 'image_rejected'
   | 'image_scan'
   | 'image_scan_cached'
-  | 'image_scan_blocked';
+  | 'image_scan_blocked'
+  | 'image_attested';
 
 export interface OperationalEventRecord {
   id: string;
