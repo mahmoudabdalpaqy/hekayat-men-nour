@@ -1,5 +1,5 @@
 import { useI18n } from '../i18n';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { BookOpen, ExternalLink, FileUp, Loader2, Search, Trash2 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useDraft } from '../hooks/useDraft';
@@ -8,7 +8,7 @@ import { useStudioData } from '../contexts/StudioDataContext';
 import { useAiOff } from '../hooks/useAiOff';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { authFetch } from '../lib/apiClient';
-import { BOOK_CATEGORIES, type BookCategory, type StudioScene } from '../types/studio';
+import { BOOK_CATEGORIES, type BookCategory, type IslamicBook, type StudioScene } from '../types/studio';
 import { DiscoveryPanel } from './DiscoveryPanel';
 import { EncyclopediaPanel } from './EncyclopediaPanel';
 import { AcademyPanel } from './AcademyPanel';
@@ -41,6 +41,43 @@ export function LibraryView({ onOpenPage, onOpenVideoProject }: LibraryViewProps
   const { user } = useAuth();
   const isOnline = useOnlineStatus();
   const { books, addBookRecord, deleteBookRecord, logActivity, saveVideoProject } = useStudioData();
+
+  // The server owns the files and their indexes; Firestore is only a mirror. Reading the local list means a book the
+  // owner uploaded is still there after the app restarts, even when the mirror is unavailable or empty.
+  const [localBooks, setLocalBooks] = useState<IslamicBook[]>([]);
+  useEffect(() => {
+    if (!user) return;
+    authFetch('/api/library/books')
+      .then((r) => (r.ok ? r.json() : { books: [] }))
+      .then((d: { books?: Array<Record<string, unknown>> }) => {
+        const mapped = (d.books ?? []).map((b) => ({
+          id: String(b.id),
+          ownerId: String(b.ownerId ?? ''),
+          title: String(b.title ?? ''),
+          author: String(b.author ?? ''),
+          category: (b.category ?? 'عام') as IslamicBook['category'],
+          edition: String(b.edition ?? ''),
+          volumesCount: 1,
+          language: 'العربية',
+          fileName: '',
+          fileType: (b.fileType ?? 'pdf') as IslamicBook['fileType'],
+          totalPages: Number(b.totalPages ?? 0),
+          chunksCount: Number(b.chunksCount ?? 0),
+          ocrUsed: b.ocrUsed === true,
+          copyrightConfirmed: true,
+          status: 'ready' as const,
+        })) as IslamicBook[];
+        setLocalBooks(mapped);
+      })
+      .catch(() => setLocalBooks([]));
+  }, [user, books.length]);
+
+  const allBooks = useMemo(() => {
+    const byId = new Map<string, IslamicBook>();
+    for (const b of books) byId.set(b.id, b);
+    for (const b of localBooks) if (!byId.has(b.id)) byId.set(b.id, b);
+    return [...byId.values()];
+  }, [books, localBooks]);
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
@@ -749,7 +786,7 @@ export function LibraryView({ onOpenPage, onOpenVideoProject }: LibraryViewProps
               className="w-20 rounded border border-[#E4E6E1] dark:border-[#243530] bg-transparent text-xs py-1 px-1.5"
             />
           </div>
-          <span className="text-xs text-[#5E6D66] tabular-nums">{t('dash_sub_books',{n: books.length})}</span>
+          <span className="text-xs text-[#5E6D66] tabular-nums">{t('dash_sub_books',{n: allBooks.length})}</span>
         </div>
 
         <div data-testid="lib-folders" className="flex flex-wrap items-center gap-2 px-4 py-3 border-b border-[#E4E6E1] dark:border-[#243530] text-xs">
@@ -764,7 +801,7 @@ export function LibraryView({ onOpenPage, onOpenVideoProject }: LibraryViewProps
           <button type="button" data-testid="lib-add-folder" disabled={!newFolder.trim()} onClick={async () => { if (await rdrCall('POST', '/api/reader/folders', { name: newFolder })) setNewFolder(''); }} className="px-2.5 py-1 rounded border border-[#E4E6E1] dark:border-[#243530] disabled:opacity-40">{t('lib_folder_add')}</button>
           {rdrMsg && <span role="alert" className="text-red-700 dark:text-red-300">{rdrMsg}</span>}
         </div>
-        {books.length === 0 ? (
+        {allBooks.length === 0 ? (
           <div className="py-14 px-6 text-center space-y-3">
             <BookOpen className="w-9 h-9 mx-auto text-[#5E6D66] opacity-40" />
             <p className="text-sm font-medium text-[#14201B] dark:text-[#F1F5F3]">{t('lib_empty')}</p>
@@ -792,7 +829,7 @@ export function LibraryView({ onOpenPage, onOpenVideoProject }: LibraryViewProps
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E4E6E1] dark:divide-[#243530]">
-                {books.filter((b) => folderFilter === 'all' || rdr.bookFolders[b.id] === folderFilter).map((book) => (
+                {allBooks.filter((b) => folderFilter === 'all' || rdr.bookFolders[b.id] === folderFilter).map((book) => (
                   <tr key={book.id} data-testid="lib-book-row" data-book-id={book.id} className="hover:bg-[#F8F8F6]/70 dark:hover:bg-[#111B18]/60">
                     <td className="py-3 px-4">
                       <p className="font-semibold text-[#14201B] dark:text-[#F1F5F3]">{book.title}</p>

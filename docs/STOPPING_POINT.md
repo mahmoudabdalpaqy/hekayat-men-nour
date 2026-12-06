@@ -681,3 +681,8 @@ Since 54c0853: 480p export option (UI/type/dimensions/test; the real 480p MP4 ex
 - PROVEN in real Chrome: uploading a real Arabic PDF through the UI (33-page Arabic Wikipedia article PDF, real text layer, from ar.wikipedia.org - not the repo fixture) works; the library row appears with 33 pages / 111 chunks, so extraction and indexing ran.
 - NOT PROVEN: opening the reader from that row, in-book search hits, and resuming the page after a reload. The script `scripts/core-loop-browser.mjs` is committed with a NOT GREEN header.
 - OPEN QUESTION: after a page reload the library table rendered as empty in my session even though the book file and its index are on disk under the same demo user (`demo-user` is a fixed uid). Could be the script's navigation, could be a real "your book disappears after restart" bug - the next run must settle it before anything is claimed about the core loop.
+
+## 22:50 Dec 6 — core loop green in Chrome
+- The disappearing-library question is settled: it was a REAL defect, not the script. The library list came only from the Firestore mirror; it now merges `GET /api/library/books`, which reads the tenant's indexed books from disk.
+- `scripts/core-loop-browser.mjs` PASS in real Chrome: real Arabic PDF upload (33 pages/111 chunks), reader modal opens with Arabic text, in-book search 4 hits for "العربية", jump to page 24, reload, "متابعة القراءة (ص 24)" resumes page 24.
+- Still to do before pushing the batch: full test suite, then push (local commits b2807d2, 79efff6, 4536e59 + this one).

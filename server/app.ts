@@ -1454,6 +1454,35 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   });
 
   // Starter library (open classic texts) with per-book licence + attribution
+  // The user's own uploaded books, read from the local index on disk. The files and their indexes are the truth on
+  // this machine; without this the library list came only from the Firestore mirror, so after a restart a book the
+  // owner had uploaded was still on disk but missing from the screen.
+  app.get('/api/library/books', security.requireAuth(), async (req, res) => {
+    try {
+      const list = await loadTenantIndexedBooks(req.auth!.uid);
+      res.json({
+        books: list.map((b) => ({
+          id: b.bookId,
+          ownerId: b.ownerId,
+          title: b.bookTitle,
+          author: b.author,
+          category: b.category,
+          edition: b.edition,
+          fileType: b.fileType,
+          totalPages: b.totalPages,
+          chunksCount: b.chunks.length,
+          ocrUsed: b.ocrUsed,
+          licence: b.licence,
+          sourceUrl: b.sourceUrl,
+          sourceName: b.sourceName,
+        })),
+      });
+    } catch (e) {
+      console.error('library books list failed:', e);
+      res.status(500).json({ error: 'تعذر قراءة قائمة كتبك.' });
+    }
+  });
+
   app.get('/api/library/starter', security.requireAuth(), async (_req, res) => {
     res.json({ books: await listStarterBooks(dataDir) });
   });

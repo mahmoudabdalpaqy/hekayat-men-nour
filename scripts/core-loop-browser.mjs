@@ -1,7 +1,6 @@
-// STATUS Dec 6 22:42: NOT GREEN. Verified so far in Chrome: the upload of a real Arabic PDF through the UI works and
-// the book row shows 33 pages / 111 chunks. Not yet verified: opening the reader from that row, in-book search, and
-// resuming the page. After a reload the library list rendered empty in my session (book and index are on disk for the
-// same demo user) - undiagnosed, could be the script's navigation or a real reload bug. Fix this script before trusting it.
+// Verified in Chrome: upload of a real Arabic PDF through the UI, the book still listed after a full reload (the library
+// now merges the server's on-disk list), the reader modal opening on a page, in-book search hits, and returning to the
+// saved page after a reload.
 //
 // Real Chrome, demo build on :3120: the core first-ten-minutes loop with a REAL Arabic PDF (Arabic Wikipedia,
 // downloaded from ar.wikipedia.org, 33 pages, real text layer - not the repo's synthetic fixture).
@@ -53,13 +52,14 @@ const row = `[...document.querySelectorAll('[data-testid=lib-book-row]')].find(r
 console.log('row text:', await ev(`(()=>{const r=${row};return r?r.innerText.replace(/\\n/g,' | ').slice(0,180):null})()`));
 // open it
 console.log('open book:', await ev(`(()=>{const r=${row};const b=r&&[...r.querySelectorAll('button')].find(x=>x.innerText.includes('تصفح الكتاب'));if(b){b.click();return true}return false})()`));
-await sleep(6000);
-const pageText = await ev(`document.body.innerText.slice(0,400)`);
+await waitFor(`!!document.querySelector('[data-testid=sp-page-indicator]')`, 60000);
+await sleep(1500);
+const pageText = await ev(`document.querySelector('[data-testid=sp-page-indicator]') ? document.body.innerText.slice(0,4000) : ''`);
 console.log('reader has Arabic text:', /اللغة العربية/.test(pageText||''));
 console.log('reader excerpt:', (pageText||'').replace(/\n/g,' | ').slice(0,160));
 await shot('/tmp/core-2.png');
 // in-book search
-console.log('find input:', await ev(`(()=>{const i=document.querySelector('[data-testid=rd-find-input]');if(!i)return false;const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;set.call(i,'النحو');i.dispatchEvent(new Event('input',{bubbles:true}));return true})()`));
+console.log('find input:', await ev(`(()=>{const i=document.querySelector('[data-testid=rd-find-input]');if(!i)return false;const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;set.call(i,'العربية');i.dispatchEvent(new Event('input',{bubbles:true}));return true})()`));
 await sleep(500);
 console.log('find click:', await clickSel('[data-testid=rd-find-btn]'));
 const gotHits = await waitFor(`document.querySelectorAll('[data-testid=rd-find-hit]').length>0`, 60000);
@@ -69,8 +69,9 @@ await shot('/tmp/core-3.png');
 // jump to a later hit, remember the page text, then reload and resume
 console.log('jump to 3rd hit:', await ev(`(()=>{const h=[...document.querySelectorAll('[data-testid=rd-find-hit]')][2];if(h){h.click();return true}return false})()`));
 await sleep(4000);
+const pageLeft = await ev(`document.querySelector('[data-testid=sp-page-indicator]')?.dataset.page || null`);
 const beforeReload = await ev(`document.body.innerText.replace(/\\s+/g,' ').slice(0,200)`);
-console.log('page after jump:', beforeReload);
+console.log('page after jump:', pageLeft);
 await send('Page.navigate',{url:'http://127.0.0.1:3120/'}); await sleep(4500);
 await click('تسجيل الدخول'); await sleep(4500);
 await click('المكتبة'); await sleep(4000);
@@ -79,9 +80,10 @@ const continueText = await ev(`(()=>{const r=${row2};const b=r&&r.querySelector(
 console.log('continue control after reload:', continueText);
 console.log('click continue:', await ev(`(()=>{const r=${row2};const b=r&&r.querySelector('[data-testid=lib-continue]');if(b){b.click();return true}return false})()`));
 await sleep(5000);
-const afterReload = await ev(`document.body.innerText.replace(/\\s+/g,' ').slice(0,200)`);
-console.log('page after resume:', afterReload);
-const resumed = !!afterReload && afterReload.slice(0,80) === (beforeReload||'').slice(0,80);
+await waitFor(`!!document.querySelector('[data-testid=sp-page-indicator]')`, 60000);
+const afterPage = await ev(`document.querySelector('[data-testid=sp-page-indicator]')?.dataset.page || null`);
+console.log('page after resume:', afterPage, '| page we left:', pageLeft);
+const resumed = !!afterPage && String(afterPage) === String(pageLeft);
 console.log('resume matched the page we left:', resumed);
 await shot('/tmp/core-4.png');
 const ok = uploaded && /اللغة العربية/.test(pageText||'') && gotHits && !!continueText && resumed;
