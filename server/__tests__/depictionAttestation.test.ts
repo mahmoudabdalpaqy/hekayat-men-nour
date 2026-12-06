@@ -14,8 +14,9 @@ import {
   verifyApproval,
 } from '../imageApproval.ts';
 
-const ENV = { NODE_ENV: 'test' } as NodeJS.ProcessEnv;
-const ON = { NODE_ENV: 'test', DEPICTION_OWNER_ATTESTATION: 'on' } as NodeJS.ProcessEnv;
+const OFF = { NODE_ENV: 'test', DEPICTION_OWNER_ATTESTATION: 'off' } as NodeJS.ProcessEnv;
+const ENV = { NODE_ENV: 'test' } as NodeJS.ProcessEnv; // the path is on unless it is switched off
+const REF = 'wamid.HBgMMjAxMTMxNTc5NDYzFQIAEhggQUMzQzMxNUNCRjU1NTNGNEQ4QUFCMUI3TkNCNDVBRjEA';
 let tmp = '';
 let png = Buffer.alloc(0);
 
@@ -29,43 +30,67 @@ after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 const failingScanner = async () => ({ ok: false, reason: 'vision check failed: ZERO_COST_LOCKED' });
 
 describe('owner attestation for code-drawn frames', () => {
-  it('is OFF by default and only ON when the owner sets it', () => {
-    assert.equal(ownerAttestationEnabled(ENV), false);
-    assert.equal(ownerAttestationEnabled({ NODE_ENV: 'test', DEPICTION_OWNER_ATTESTATION: 'yes' } as NodeJS.ProcessEnv), false);
-    assert.equal(ownerAttestationEnabled(ON), true);
+  it('is ON after the owner delegated the review, and only an explicit off turns it off', () => {
+    assert.equal(ownerAttestationEnabled(ENV), true);
+    assert.equal(ownerAttestationEnabled(OFF), false);
   });
 
   it('still refuses the frame when the scan cannot run and no attestation is allowed', async () => {
     const img = await inspectImageDataUrl(`data:image/png;base64,${png.toString('base64')}`);
-    await assert.rejects(scanAndApprove(img, 'u1', 'canvas-frame', failingScanner, ENV), (e: unknown) => {
+    await assert.rejects(scanAndApprove(img, 'u1', 'canvas-frame', failingScanner, OFF), (e: unknown) => {
       assert.ok(e instanceof ImageApprovalError);
       assert.equal((e as ImageApprovalError).code, 'IMAGE_SCAN_FAILED');
       return true;
     });
   });
 
-  it('an attested approval is valid only while the setting is on, and names the scenes it covered', async () => {
+  const reviewed = (img: { sha256: string }, extra: Partial<Parameters<typeof issueAttestedApproval>[3]> = {}) => ({
+    noImportedImage: true as const,
+    sceneNumbers: [1, 2, 3],
+    reviewedFrameHashes: [img.sha256],
+    ownerInstructionRef: REF,
+    ...extra,
+  });
+
+  it('an attested approval stands for reviewed frames and dies when the path is switched off', async () => {
     const img = await inspectImageDataUrl(`data:image/png;base64,${png.toString('base64')}`);
-    const { token } = issueAttestedApproval(img, 'u1', 'canvas-frame', { noImportedImage: true, sceneNumbers: [1, 2, 3] }, ON);
-    assert.equal(verifyApproval(token, img.buffer, 'u1', ON).ok, true);
-    // Turning the owner's setting off invalidates attested tokens that were already handed out.
-    const off = verifyApproval(token, img.buffer, 'u1', ENV);
+    const { token } = issueAttestedApproval(img, 'u1', 'canvas-frame', reviewed(img), ENV);
+    assert.equal(verifyApproval(token, img.buffer, 'u1', ENV).ok, true);
+    // Switching the path off invalidates attested tokens that were already handed out.
+    const off = verifyApproval(token, img.buffer, 'u1', OFF);
     assert.equal(off.ok, false);
     assert.equal((off as { reason: string }).reason, 'not-passed');
   });
 
+  it('refuses an attested approval for a frame that was never in the reviewed list', async () => {
+    const img = await inspectImageDataUrl(`data:image/png;base64,${png.toString('base64')}`);
+    const unseen = 'f'.repeat(64);
+    const { token } = issueAttestedApproval(img, 'u1', 'canvas-frame', reviewed(img, { reviewedFrameHashes: [unseen] }), ENV);
+    const check = verifyApproval(token, img.buffer, 'u1', ENV);
+    assert.equal(check.ok, false);
+    assert.equal((check as { reason: string }).reason, 'not-reviewed');
+  });
+
+  it('refuses an attested approval with no owner instruction reference or no scenes', async () => {
+    const img = await inspectImageDataUrl(`data:image/png;base64,${png.toString('base64')}`);
+    const noRef = issueAttestedApproval(img, 'u1', 'canvas-frame', reviewed(img, { ownerInstructionRef: '' }), ENV);
+    assert.equal((verifyApproval(noRef.token, img.buffer, 'u1', ENV) as { reason: string }).reason, 'no-instruction');
+    const noScenes = issueAttestedApproval(img, 'u1', 'canvas-frame', reviewed(img, { sceneNumbers: [] }), ENV);
+    assert.equal((verifyApproval(noScenes.token, img.buffer, 'u1', ENV) as { reason: string }).reason, 'no-scenes');
+  });
+
   it('an attested approval is still bound to the exact bytes, the owner and the expiry', async () => {
     const img = await inspectImageDataUrl(`data:image/png;base64,${png.toString('base64')}`);
-    const { token } = issueAttestedApproval(img, 'u1', 'canvas-frame', { noImportedImage: true, sceneNumbers: [1] }, ON);
-    assert.equal(verifyApproval(token, img.buffer, 'someone-else', ON).ok, false);
+    const { token } = issueAttestedApproval(img, 'u1', 'canvas-frame', reviewed(img), ENV);
+    assert.equal(verifyApproval(token, img.buffer, 'someone-else', ENV).ok, false);
     const other = Buffer.from(png);
     other[other.length - 20] = other[other.length - 20] ^ 0xff;
-    assert.equal(verifyApproval(token, other, 'u1', ON).ok, false);
-    assert.equal(verifyApproval(token, img.buffer, 'u1', ON, Date.now() + 30 * 24 * 60 * 60 * 1000).ok, false);
+    assert.equal(verifyApproval(token, other, 'u1', ENV).ok, false);
+    assert.equal(verifyApproval(token, img.buffer, 'u1', ENV, Date.now() + 30 * 24 * 60 * 60 * 1000).ok, false);
   });
 
   it('the message shown when the scan cannot run says why and what the owner can do', () => {
     assert.match(DEPICTION_SCAN_UNAVAILABLE_MESSAGE, /صفر التكلفة/);
-    assert.match(DEPICTION_SCAN_UNAVAILABLE_MESSAGE, /شهادة المشاهد المرسومة/);
+    assert.match(DEPICTION_SCAN_UNAVAILABLE_MESSAGE, /شهادة المشاهد المرسومة|مراجعة/);
   });
 });

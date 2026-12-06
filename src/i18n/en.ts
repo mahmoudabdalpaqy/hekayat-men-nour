@@ -433,7 +433,7 @@ export const en: Record<keyof typeof ar, string> = {
   vs_err_scenes2: 'Scene creation failed.',
   vs_err_audio: 'Could not generate the audio.',
   vs_err_voice: 'Could not generate the narration.',
-  vs_ai_off: 'Scene generation, narration and video export are switched off because the zero-cost lock is on. These buttons are disabled on purpose.',
+  vs_ai_off: 'Scene generation and narration are off because the zero-cost lock is on. Export works: the frames the app draws are reviewed one by one before export, and any scene with an imported image still needs the vision check.',
   rd_err: 'Could not save reading data.',
   rd_mark: 'Bookmark this page',
   rd_unmark: 'Remove bookmark',

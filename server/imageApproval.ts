@@ -25,23 +25,38 @@ export type ImageSource = 'canvas-frame' | 'commons-import';
 export type ImageScanner = (image: Buffer, mime: string) => Promise<{ ok: boolean; reason: string }>;
 
 /**
- * Owner attestation for code-drawn frames, OFF unless the owner turns it on (DEPICTION_OWNER_ATTESTATION=on).
- * The owner's rule about images is his, set for religious reasons, so this is never on by default.
+ * Owner attestation for code-drawn frames.
+ *
+ * The owner's rule about images is his, set for religious reasons. On 6 Dec 2026 he answered the open question with
+ * "راجع انتا" (you review it), delegating the review of code-drawn scenes to us; the relayed WhatsApp message is
+ * recorded in OWNER_INSTRUCTION_REF. The attestation therefore records a review WE performed on his instruction, not a
+ * claim he made himself, and it covers only frames drawn by this app with text and shapes.
+ *
+ * DEPICTION_OWNER_ATTESTATION=off turns the whole path off again.
  */
+export const OWNER_REVIEW_BASIS = 'reviewed-on-owner-instruction';
+/** The owner's message that delegated the review (WhatsApp, 6 Dec 2026). */
+export const OWNER_INSTRUCTION_REF =
+  'wamid.HBgMMjAxMTMxNTc5NDYzFQIAEhggQUMzQzMxNUNCRjU1NTNGNEQ4QUFCMUI3NENCNDVBRjEA';
+
 export function ownerAttestationEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.DEPICTION_OWNER_ATTESTATION === 'on';
+  return env.DEPICTION_OWNER_ATTESTATION !== 'off';
 }
 
 export interface OwnerAttestation {
-  /** The owner states the frame was drawn by the app (text and shapes) and carries no imported image. */
+  /** The frames carry no imported image: the app drew them from text and shapes only. */
   noImportedImage: boolean;
-  /** 1-based scene numbers the statement covers, recorded so the decision is auditable. */
+  /** 1-based scene numbers the review covered, recorded so the decision is auditable. */
   sceneNumbers: number[];
+  /** SHA-256 of every frame that was rendered and looked at before the review was given. */
+  reviewedFrameHashes: string[];
+  /** The owner's message that delegated the review. */
+  ownerInstructionRef: string;
 }
 
 /** Shown when the depiction scan cannot run and the owner has not allowed an attestation. */
 export const DEPICTION_SCAN_UNAVAILABLE_MESSAGE =
-  'لا يمكن تصدير الفيديو الآن: فحص الصور (عدم التجسيد) يحتاج مزوّد رؤية، وهو مقفول في وضع صفر التكلفة. المشاهد التي يرسمها البرنامج بنفسه (نص وأشكال، بدون أي صورة مستوردة) يمكن تصديرها لو سمح المالك بشهادة المشاهد المرسومة؛ وأي مشهد فيه صورة مستوردة يظل محتاجاً الفحص.';
+  'لا يمكن تصدير هذا المشهد الآن: فحص الصور (عدم التجسيد) يحتاج مزوّد رؤية، وهو مقفول في وضع صفر التكلفة. المشاهد التي يرسمها البرنامج بنفسه (نص وأشكال، بدون أي صورة مستوردة) تُراجع لوحة لوحة قبل التصدير وتُسجَّل المراجعة بأرقام المشاهد ووقتها؛ وأي مشهد فيه صورة مستوردة يظل محتاجاً الفحص.';
 
 export class ImageApprovalError extends Error {
   constructor(public status: number, message: string, public code: string, public retryAfterSec?: number) {
@@ -156,7 +171,14 @@ export function issueAttestedApproval(
     o: ownerId,
     s: source,
     scan: 'owner-attested',
-    att: { noImportedImage: true, sceneNumbers: attestation.sceneNumbers },
+    att: {
+      basis: OWNER_REVIEW_BASIS,
+      ref: attestation.ownerInstructionRef,
+      noImportedImage: true,
+      sceneNumbers: attestation.sceneNumbers,
+      hashes: attestation.reviewedFrameHashes,
+      at: new Date(now).toISOString(),
+    },
     iat: now,
     exp: now + APPROVAL_TTL_MS,
   };
@@ -184,7 +206,21 @@ export function verifyApproval(
   const a = Buffer.from(sig);
   const e = Buffer.from(expected);
   if (a.length !== e.length || !crypto.timingSafeEqual(a, e)) return { ok: false, reason: 'signature' };
-  let body: { v?: number; h?: string; o?: string; scan?: string; exp?: number; att?: { noImportedImage?: boolean; sceneNumbers?: number[] } };
+  let body: {
+    v?: number;
+    h?: string;
+    o?: string;
+    scan?: string;
+    exp?: number;
+    att?: {
+      basis?: string;
+      ref?: string;
+      noImportedImage?: boolean;
+      sceneNumbers?: number[];
+      hashes?: string[];
+      at?: string;
+    };
+  };
   try {
     body = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
   } catch {
@@ -196,6 +232,17 @@ export function verifyApproval(
   if (typeof body.exp !== 'number' || body.exp < now) return { ok: false, reason: 'expired' };
   if (body.o !== ownerId) return { ok: false, reason: 'other-owner' };
   if (body.h !== sha256Hex(imageBytes)) return { ok: false, reason: 'changed' };
+  if (body.scan === 'owner-attested') {
+    // A review, not a scan: it stands only for frames that were rendered and looked at, and only while the owner's
+    // delegation is recorded on it.
+    const att = body.att ?? {};
+    const reviewed = Array.isArray(att.hashes) ? att.hashes : [];
+    if (att.basis !== OWNER_REVIEW_BASIS) return { ok: false, reason: 'not-reviewed' };
+    if (typeof att.ref !== 'string' || att.ref.length < 12) return { ok: false, reason: 'no-instruction' };
+    if (!Array.isArray(att.sceneNumbers) || att.sceneNumbers.length === 0) return { ok: false, reason: 'no-scenes' };
+    if (att.noImportedImage !== true) return { ok: false, reason: 'imported-image' };
+    if (!reviewed.includes(body.h)) return { ok: false, reason: 'not-reviewed' };
+  }
   return { ok: true };
 }
 

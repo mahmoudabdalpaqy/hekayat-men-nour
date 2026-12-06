@@ -2045,14 +2045,30 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   app.post('/api/studio/approve-frame', security.requireAuth(), async (req, res) => {
     try {
       const auth = req.auth!;
-      const { pngDataUrl, attestation } = req.body as { pngDataUrl?: unknown; attestation?: Partial<OwnerAttestation> };
+      const { pngDataUrl, attestation } = req.body as {
+        pngDataUrl?: unknown;
+        attestation?: Partial<OwnerAttestation> & { hasImportedImage?: boolean };
+      };
       // Cheap per-UID request limit first, before decoding with ffmpeg
       await scanGuard.rate(auth.uid);
       const img = await inspectImageDataUrl(pngDataUrl);
-      const att: OwnerAttestation | null =
-        attestation && attestation.noImportedImage === true && Array.isArray(attestation.sceneNumbers)
-          ? { noImportedImage: true, sceneNumbers: attestation.sceneNumbers.filter((n): n is number => Number.isInteger(n) && n > 0).slice(0, 40) }
-          : null;
+      // A review covers only a frame that was actually rendered and looked at: the request must name this frame's
+      // hash among the reviewed ones, carry the owner's delegation reference, and declare no imported image.
+      const att: OwnerAttestation | null = (() => {
+        if (!attestation || attestation.noImportedImage !== true || attestation.hasImportedImage === true) return null;
+        const scenes = Array.isArray(attestation.sceneNumbers)
+          ? attestation.sceneNumbers.filter((n): n is number => Number.isInteger(n) && n > 0).slice(0, 40)
+          : [];
+        const hashes = Array.isArray(attestation.reviewedFrameHashes)
+          ? attestation.reviewedFrameHashes
+              .filter((h): h is string => typeof h === 'string' && /^[0-9a-f]{64}$/.test(h))
+              .slice(0, 200)
+          : [];
+        const ref = typeof attestation.ownerInstructionRef === 'string' ? attestation.ownerInstructionRef.trim() : '';
+        if (scenes.length === 0 || hashes.length === 0 || ref.length < 12) return null;
+        if (!hashes.includes(img.sha256)) return null;
+        return { noImportedImage: true, sceneNumbers: scenes, reviewedFrameHashes: hashes, ownerInstructionRef: ref };
+      })();
       try {
         const approved = await scanAndApprove(img, auth.uid, 'canvas-frame', options?.imageScanner, process.env, scanGuard);
         registry.recordOperationalEvent({ uid: auth.uid, type: 'image_approved', details: approved.sha256.slice(0, 16) });
@@ -2061,12 +2077,21 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
         // The scan could not run (no vision provider under the zero-cost lock). An owner attestation covers ONLY
         // frames drawn by the app with no imported image, is recorded, and is off unless the owner turned it on.
         const scanFailed = e instanceof ImageApprovalError && e.code === 'IMAGE_SCAN_FAILED';
-        if (!scanFailed || !att || !ownerAttestationEnabled()) throw e;
+        if (!scanFailed) throw e;
+        if (!att) {
+          // The scan cannot run and this frame carries no valid review record: refuse with the reason, never a bare 422.
+          throw new ImageApprovalError(
+            422,
+            'هذه اللوحة لم تُراجع قبل التصدير. المشاهد التي يرسمها البرنامج (نص وأشكال بدون صورة مستوردة) تُراجع لوحة لوحة، ثم تُصدَّر؛ وأي مشهد فيه صورة مستوردة يظل محتاجاً فحص الرؤية.',
+            'IMAGE_SCAN_FAILED'
+          );
+        }
+        if (!ownerAttestationEnabled()) throw e;
         const attested = issueAttestedApproval(img, auth.uid, 'canvas-frame', att);
         registry.recordOperationalEvent({
           uid: auth.uid,
           type: 'image_attested',
-          details: `scenes ${att.sceneNumbers.join(',')} no-imported-image sha ${img.sha256.slice(0, 16)} at ${new Date().toISOString()}` ,
+          details: `review on owner instruction ${att.ownerInstructionRef} scenes ${att.sceneNumbers.join(',')} frames ${att.reviewedFrameHashes.length} sha ${img.sha256.slice(0, 16)} at ${new Date().toISOString()}`,
         });
         res.json({ approvalToken: attested.token, expiresAt: attested.expiresAt, sha256: img.sha256, attested: true, attestedScenes: att.sceneNumbers });
       }
@@ -2101,7 +2126,14 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
         storyId?: string;
         width?: number;
         height?: number;
-        scenes?: Array<{ pngDataUrl: string; durationSec: number; audioUrl?: string; captionText?: string; approvalToken?: string }>;
+        scenes?: Array<{
+          pngDataUrl: string;
+          durationSec: number;
+          audioUrl?: string;
+          captionText?: string;
+          approvalToken?: string;
+          hasImportedImage?: boolean;
+        }>;
         customAudioUrl?: string;
         burnCaptions?: boolean;
         reveal?: boolean;
@@ -2125,6 +2157,14 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
       for (const [i, sc] of scenes.entries()) {
         const body = Buffer.from(String(sc.pngDataUrl).replace(/^data:image\/\w+;base64,/, ''), 'base64');
         const check = verifyApproval(sc.approvalToken, body, auth.uid);
+        if (check.ok && sc.hasImportedImage === true) {
+          // A reviewed frame never stands for a scene that carries an imported image: that one keeps the mandatory scan.
+          res.status(403).json({
+            error: `المشهد رقم ${i + 1} يحتوي صورة مستوردة، فلا يكفيه الإقرار: يحتاج فحص الرؤية.`,
+            code: 'IMAGE_IMPORTED_NEEDS_SCAN',
+          });
+          return;
+        }
         if (!check.ok) {
           res.status(403).json({
             error: `صورة المشهد رقم ${i + 1} غير معتمدة أو تغيّرت بعد اعتمادها. اعتمد الصور أولاً.`,

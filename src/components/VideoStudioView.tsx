@@ -18,6 +18,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useStudioData } from '../contexts/StudioDataContext';
 import { useAiOff } from '../hooks/useAiOff';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { OWNER_INSTRUCTION_REF, sha256OfPng } from '../lib/depictionReview';
 import { authFetch, fetchAuthorizedMediaUrl } from '../lib/apiClient';
 import { getDimensions, loadImageElement, renderSceneToCanvas } from '../lib/canvasRenderer';
 import type { StudioScene, VideoProject } from '../types/studio';
@@ -114,6 +115,8 @@ export function VideoStudioView({
   const [srtMsg, setSrtMsg] = useState<string | null>(null);
   const [exportedUrl, setExportedUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Frames rendered at export size, shown to the reviewer before any of them is approved.
+  const [review, setReview] = useState<{ frames: Array<{ url: string; hash: string; sceneIndex: number }>; resolve: (ok: boolean) => void } | null>(null);
 
   // Draft = the settings and the scene TEXT. Generated audio and backdrop images are large and re-creatable, so they are not in the draft.
   const draft = useDraft({
@@ -599,7 +602,16 @@ export function VideoStudioView({
       offscreen.width = dims.width;
       offscreen.height = dims.height;
 
-      const renderedSlides: Array<{ pngDataUrl: string; durationSec: number; audioUrl?: string; captionText?: string; approvalToken?: string }> = [];
+      const renderedSlides: Array<{
+        pngDataUrl: string;
+        durationSec: number;
+        audioUrl?: string;
+        captionText?: string;
+        approvalToken?: string;
+        hasImportedImage?: boolean;
+      }> = [];
+      // Every frame is rendered first, so the frames the reviewer sees are exactly the frames that get exported.
+      const drawn: Array<{ pngDataUrl: string; durationSec: number; audioUrl?: string; captionText?: string; hasImportedImage: boolean; hash: string; sceneIndex: number }> = [];
       for (let i = 0; i < scenes.length; i++) {
         const sc = scenes[i];
         const img = await loadBackdrop(sc.backdropImage);
@@ -624,11 +636,51 @@ export function VideoStudioView({
           backdropImg: img,
         });
         const frameUrl = offscreen.toDataURL('image/png');
-        // The server inspects and scans the exact frame (depiction policy) and signs an approval for it.
+        drawn.push({
+          pngDataUrl: frameUrl,
+          durationSec: sc.durationSec,
+          audioUrl: sc.audioUrl,
+          captionText: sc.narrationText,
+          hasImportedImage: Boolean(sc.backdropImage),
+          hash: await sha256OfPng(frameUrl),
+          sceneIndex: i,
+        });
+      }
+
+      // The reviewer looks at the drawn frames before anything is approved. An imported image never takes this path.
+      const anyImported = drawn.some((d) => d.hasImportedImage);
+      if (!anyImported && drawn.length > 0) {
+        const accepted = await new Promise<boolean>((resolve) =>
+          setReview({ frames: drawn.map((d) => ({ url: d.pngDataUrl, hash: d.hash, sceneIndex: d.sceneIndex })), resolve })
+        );
+        setReview(null);
+        if (!accepted) {
+          setExportingMp4(false);
+          return;
+        }
+      }
+      const reviewedHashes = drawn.map((d) => d.hash);
+
+      for (const frame of drawn) {
+        // The server inspects the exact frame (depiction policy) and signs an approval for it. When the vision scan
+        // cannot run, this review record stands in its place for code-drawn frames only.
         const apRes = await authFetch('/api/studio/approve-frame', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ pngDataUrl: frameUrl }),
+          // A scene with an imported image carries no attestation at all: it keeps the mandatory vision check.
+          body: JSON.stringify(
+            frame.hasImportedImage
+              ? { pngDataUrl: frame.pngDataUrl }
+              : {
+                  pngDataUrl: frame.pngDataUrl,
+                  attestation: {
+                    noImportedImage: true,
+                    sceneNumbers: [frame.sceneIndex + 1],
+                    reviewedFrameHashes: reviewedHashes,
+                    ownerInstructionRef: OWNER_INSTRUCTION_REF,
+                  },
+                }
+          ),
         });
         const ap = (await apRes.json().catch(() => ({}))) as { approvalToken?: string; error?: string };
         if (!apRes.ok || !ap.approvalToken) {
@@ -636,10 +688,11 @@ export function VideoStudioView({
         }
         renderedSlides.push({
           approvalToken: ap.approvalToken,
-          pngDataUrl: frameUrl,
-          durationSec: sc.durationSec,
-          audioUrl: sc.audioUrl,
-          captionText: sc.narrationText,
+          pngDataUrl: frame.pngDataUrl,
+          durationSec: frame.durationSec,
+          audioUrl: frame.audioUrl,
+          captionText: frame.captionText,
+          hasImportedImage: frame.hasImportedImage,
         });
       }
 
@@ -1019,6 +1072,53 @@ export function VideoStudioView({
                 {producing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Film className="w-3.5 h-3.5" />}
                 <span>{producing ? t('vs_producing') : t('vs_produce_all')}</span>
               </button>
+
+              {review && (
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  data-testid="vs-frame-review"
+                  className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+                >
+                  <div className="max-h-[90vh] w-full max-w-3xl overflow-auto rounded-xl bg-white p-5 text-right shadow-xl dark:bg-neutral-900">
+                    <h3 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
+                      مراجعة اللوحات قبل التصدير
+                    </h3>
+                    <p className="mt-2 text-xs leading-relaxed text-neutral-600 dark:text-neutral-300">
+                      المشاهد التي يرسمها البرنامج بنفسه (نص وأشكال، بدون أي صورة مستوردة) تُراجع هنا لوحة لوحة قبل
+                      التصدير. هذه المراجعة بناءً على طلب صاحب التطبيق في رسالته، وتُسجَّل بأرقام المشاهد ووقتها.
+                      أي مشهد فيه صورة مستوردة لا يمر من هنا ويظل محتاجاً فحص الرؤية.
+                    </p>
+                    <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                      {review.frames.map((f) => (
+                        <figure key={f.hash} className="rounded-lg border border-neutral-200 p-1 dark:border-neutral-700">
+                          <img src={f.url} alt={`المشهد ${f.sceneIndex + 1}`} className="w-full rounded" />
+                          <figcaption className="mt-1 text-center text-[11px] text-neutral-500">
+                            المشهد {f.sceneIndex + 1}
+                          </figcaption>
+                        </figure>
+                      ))}
+                    </div>
+                    <div className="mt-4 flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => review.resolve(false)}
+                        className="rounded-lg border border-neutral-300 px-4 py-1.5 text-xs font-medium text-neutral-700 cursor-pointer dark:border-neutral-600 dark:text-neutral-200"
+                      >
+                        إلغاء التصدير
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="vs-frame-review-confirm"
+                        onClick={() => review.resolve(true)}
+                        className="rounded-lg bg-[#0D5C46] px-4 py-1.5 text-xs font-medium text-white cursor-pointer hover:bg-[#094736]"
+                      >
+                        راجعت كل اللوحات: نص وأشكال فقط، بدون صور مستوردة
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               <button
                 type="button"
