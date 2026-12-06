@@ -28,13 +28,14 @@ export type ImageScanner = (image: Buffer, mime: string) => Promise<{ ok: boolea
  * Owner attestation for code-drawn frames.
  *
  * The owner's rule about images is his, set for religious reasons. On 6 Dec 2026 he answered the open question with
- * "راجع انتا" (you review it), delegating the review of code-drawn scenes to us; the relayed WhatsApp message is
- * recorded in OWNER_INSTRUCTION_REF. The attestation therefore records a review WE performed on his instruction, not a
- * claim he made himself, and it covers only frames drawn by this app with text and shapes.
+ * "راجع انتا" (you review it), so the rule that a review replaces the paid scan comes from his message, recorded in
+ * OWNER_INSTRUCTION_REF. The person who confirms a review is the signed-in user of the app, in the studio, and the
+ * record names them: this is never an agent confirming on the owner's behalf. It covers only frames drawn by this app
+ * with text and shapes.
  *
  * DEPICTION_OWNER_ATTESTATION=off turns the whole path off again.
  */
-export const OWNER_REVIEW_BASIS = 'reviewed-on-owner-instruction';
+export const OWNER_REVIEW_BASIS = 'user-confirmed-review';
 /** The owner's message that delegated the review (WhatsApp, 6 Dec 2026). */
 export const OWNER_INSTRUCTION_REF =
   'wamid.HBgMMjAxMTMxNTc5NDYzFQIAEhggQUMzQzMxNUNCRjU1NTNGNEQ4QUFCMUI3NENCNDVBRjEA';
@@ -173,6 +174,7 @@ export function issueAttestedApproval(
     scan: 'owner-attested',
     att: {
       basis: OWNER_REVIEW_BASIS,
+      by: ownerId,
       ref: attestation.ownerInstructionRef,
       noImportedImage: true,
       sceneNumbers: attestation.sceneNumbers,
@@ -214,6 +216,7 @@ export function verifyApproval(
     exp?: number;
     att?: {
       basis?: string;
+      by?: string;
       ref?: string;
       noImportedImage?: boolean;
       sceneNumbers?: number[];
@@ -238,6 +241,8 @@ export function verifyApproval(
     const att = body.att ?? {};
     const reviewed = Array.isArray(att.hashes) ? att.hashes : [];
     if (att.basis !== OWNER_REVIEW_BASIS) return { ok: false, reason: 'not-reviewed' };
+    // The confirmation belongs to the user who made it, never to an agent standing in for them.
+    if (att.by !== ownerId) return { ok: false, reason: 'other-reviewer' };
     if (typeof att.ref !== 'string' || att.ref.length < 12) return { ok: false, reason: 'no-instruction' };
     if (!Array.isArray(att.sceneNumbers) || att.sceneNumbers.length === 0) return { ok: false, reason: 'no-scenes' };
     if (att.noImportedImage !== true) return { ok: false, reason: 'imported-image' };

@@ -2091,7 +2091,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
         registry.recordOperationalEvent({
           uid: auth.uid,
           type: 'image_attested',
-          details: `review on owner instruction ${att.ownerInstructionRef} scenes ${att.sceneNumbers.join(',')} frames ${att.reviewedFrameHashes.length} sha ${img.sha256.slice(0, 16)} at ${new Date().toISOString()}`,
+          details: `review confirmed by user ${auth.uid} in the studio; rule from owner message ${att.ownerInstructionRef}; scenes ${att.sceneNumbers.join(',')}; frames ${att.reviewedFrameHashes.length}; sha ${img.sha256.slice(0, 16)}; at ${new Date().toISOString()}`,
         });
         res.json({ approvalToken: attested.token, expiresAt: attested.expiresAt, sha256: img.sha256, attested: true, attestedScenes: att.sceneNumbers });
       }
