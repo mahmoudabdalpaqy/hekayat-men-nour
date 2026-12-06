@@ -1022,7 +1022,8 @@ export function VideoStudioView({
 
               <button
                 type="button"
-                disabled={aiOff || exportingMp4 || scenes.length === 0 || !isOnline}
+                data-testid="vs-export-mp4"
+                disabled={exportingMp4 || scenes.length === 0 || !isOnline}
                 onClick={handleExportMp4}
                 className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#0D5C46] hover:bg-[#094736] text-white text-xs font-medium disabled:opacity-50 cursor-pointer"
               >
@@ -1044,6 +1045,9 @@ export function VideoStudioView({
             {srtMsg && (
               <p data-testid="vs-srt-msg" className="mt-2 text-xs opacity-80">{srtMsg}</p>
             )}
+            {scenes.length > 0 && (
+              <p data-testid="vs-export-hint" className="mt-2 text-xs opacity-70">{t('vs_export_first_hint')}</p>
+            )}
           </div>
 
           <div className="bg-[#14201B] rounded-xl p-3 flex items-center justify-center overflow-hidden">
@@ -1057,7 +1061,7 @@ export function VideoStudioView({
           </div>
 
           {exportedUrl && (
-            <div className="p-4 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 flex flex-wrap items-center justify-between gap-3">
+            <div data-testid="vs-export-done" className="p-4 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 flex flex-wrap items-center justify-between gap-3">
               <div className="text-xs">
                 <p className="font-bold text-[#0D5C46] dark:text-[#34D399]">{t('vs_export_ok')}</p>
                 <p className="text-[#4F5E57] dark:text-[#A3B4AD]">{t('vs_saved_auto')}</p>

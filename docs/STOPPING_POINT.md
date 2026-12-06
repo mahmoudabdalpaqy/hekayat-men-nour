@@ -670,3 +670,9 @@ Since 54c0853: 480p export option (UI/type/dimensions/test; the real 480p MP4 ex
 - CI run 47574663699 (0a8f6f9): build = success; clean-install-test still in progress at 00:14.
 - CI run 47574663699 (0a8f6f9) finished: build = success, clean-install-test = success. No workflow run has been created for fe65fde or 83eabe0 yet (the newest run listed is still 47574663699).
 - Why no CI run appeared for the docs-only commits (fe65fde, 83eabe0): .github/workflows/windows-exe.yml has `paths-ignore: docs/**, **.md`, so a docs-only push is skipped by design. Do not go looking for a missing run; the last code run is 47574663699 on 0a8f6f9 (build + clean-install-test, both success).
+
+## 22:12 Dec 6 — export unblocking, and the real blocker behind it
+- Fixed: the MP4 export button was disabled whenever the AI lock was on. Export is local ffmpeg work, so that gate is gone; a first-export hint says the helper tool may be downloaded once.
+- Found behind it: `/api/studio/approve-frame` refuses every frame with 422 in locked mode, because the depiction scan is a Gemini vision call. So no MP4 can be produced on a locked build until the owner decides between an owner attestation for renderer-only frames and allowing a paid vision provider.
+- Tests: server/__tests__/videoExportErrors.test.ts 4/4 (missing ffmpeg -> FFMPEG_MISSING, killed encode -> EXPORT_TIMEOUT, unrelated error passed through untouched, preflight both ways). tsc clean.
+- scripts/export-mp4-browser.mjs is committed as the failing proof of the 422; it is not green and must not be reported as one.

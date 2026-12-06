@@ -2188,8 +2188,10 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
       }
       console.error('MP4 export error:', err);
       const st = (err as { status?: number }).status;
+      const errCode = (err as { code?: string }).code;
       res.status(st === 503 || st === 429 ? st : 500).json({
         error: publicMessage(err, 'تعذر تصدير الفيديو بصيغة MP4.'),
+        ...(typeof errCode === 'string' ? { code: errCode } : {}),
       });
     }
   });

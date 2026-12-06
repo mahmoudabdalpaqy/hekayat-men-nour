@@ -1,0 +1,48 @@
+// Real Chrome, demo build on :3120, AI locked (the default): a real MP4 export end to end.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const PORT = Number(process.env.CDP_PORT || 9409);
+const profile = '/tmp/hk-mp4prof'; fs.rmSync(profile, { recursive: true, force: true });
+const chrome = spawn('google-chrome', ['--headless=new', '--no-sandbox', '--disable-gpu', `--remote-debugging-port=${PORT}`, '--window-size=1280,1500', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
+let tabs; for (let i = 0; i < 80; i++) { try { tabs = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json(); if (tabs.length) break; } catch {} await sleep(250); }
+const ws = new WebSocket(tabs.find((t) => t.type === 'page').webSocketDebuggerUrl); await new Promise((r) => (ws.onopen = r));
+let id = 0; const pend = new Map();
+ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && pend.has(d.id)) { pend.get(d.id)(d); pend.delete(d.id); } };
+const send = (method, params = {}) => new Promise((r) => { const i = ++id; pend.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+const ev = async (e) => (await send('Runtime.evaluate', { expression: e, awaitPromise: true, returnByValue: true })).result?.result?.value;
+const click = (t) => ev(`(()=>{const b=[...document.querySelectorAll('button,a')].find(x=>x.textContent.trim().includes(${JSON.stringify(t)}));if(b){b.click();return true}return false})()`);
+const clickSel = (sel) => ev(`(()=>{const b=document.querySelector(${JSON.stringify(sel)});if(b){b.click();return true}return false})()`);
+const shot = async (name) => { const s = await send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(name, Buffer.from(s.data ?? s.result.data, 'base64')); };
+const waitFor = async (expr, ms = 20000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await ev(expr)) return true; await sleep(500); } return false; };
+
+await send('Page.enable');
+await send('Page.navigate', { url: 'http://127.0.0.1:3120/' }); await sleep(4000);
+console.log('demo login:', await click('تسجيل الدخول')); await sleep(5000);
+console.log('open video library:', await click('مكتبة الفيديوهات')); await sleep(4000);
+await waitFor(`!!document.querySelector('[data-testid=vp-panel]')`, 15000);
+await waitFor(`document.querySelectorAll('[data-testid=vp-book] option').length>0`, 20000);
+console.log('create auto project:', await clickSel('[data-testid=vp-create]'));
+await waitFor(`document.querySelectorAll('[data-testid=vp-project]').length>=1`, 60000); await sleep(1500);
+const stages = await ev(`(()=>{const p=document.querySelector('[data-testid=vp-project]');return p?[...p.querySelectorAll('[data-testid=vp-stage]')].map(e=>e.dataset.stage+':'+e.dataset.status).join(' '):null})()`);
+console.log('pipeline stages:', stages);
+console.log('open in studio:', await ev(`(()=>{const p=document.querySelector('[data-testid=vp-project]');const b=p&&p.querySelector('[data-testid=vp-open-studio]');if(b){b.click();return true}return false})()`));
+await sleep(6000);
+const sceneCount = await ev(`document.querySelectorAll('[data-testid=vs-scene-list] [data-testid=vs-scene]').length`);
+console.log('studio scenes:', sceneCount);
+const exportState = await ev(`(()=>{const b=document.querySelector('[data-testid=vs-export-mp4]');return b?{found:true,disabled:b.disabled,text:b.innerText}:{found:false}})()`);
+console.log('export button:', JSON.stringify(exportState));
+console.log('AI-off banner shown:', await ev(`!!document.querySelector('[data-testid=vs-ai-off]')`));
+await shot('/tmp/mp4-1.png');
+const t0 = Date.now();
+console.log('click export:', await clickSel('[data-testid=vs-export-mp4]'));
+const done = await waitFor(`!!document.querySelector('[data-testid=vs-export-done]')`, 300000);
+const secs = Math.round((Date.now() - t0) / 1000);
+const href = await ev(`document.querySelector('[data-testid=vs-export-done] a')?.getAttribute('href') || null`);
+const errText = await ev(`document.querySelector('[data-testid=vs-export-done]') ? null : ((document.body.innerText.match(/(تعذر|فشل|أداة التصدير)[^\n]*/)||[])[0] || null)`);
+console.log('export finished:', done, '| seconds:', secs, '| href:', href, '| error text:', errText);
+await shot('/tmp/mp4-2.png');
+const ok = exportState.found && exportState.disabled === false && done && !!href;
+console.log(ok ? 'PASS: real MP4 exported from the screen with the AI lock on' : 'FAIL');
+ws.close(); chrome.kill('SIGKILL');
+process.exit(ok ? 0 : 1);

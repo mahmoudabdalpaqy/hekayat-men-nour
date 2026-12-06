@@ -605,6 +605,7 @@ export const en: Record<keyof typeof ar, string> = {
   vs_produce_all: 'Produce the full video',
   needs_connection: 'Requires a connection',
   vs_exporting: 'Exporting MP4...',
+  vs_export_first_hint: 'The first export on this device may download a small helper tool once (needs internet). After that, exporting works offline.',
   vs_export: 'Export MP4',
   vs_export_ok: 'The video was exported as MP4',
   vs_saved_auto: 'Saved automatically to the video library.',

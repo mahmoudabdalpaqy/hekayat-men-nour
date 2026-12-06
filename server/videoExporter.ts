@@ -5,6 +5,7 @@ import { promisify } from 'util';
 import { DATA_DIR } from './libraryStore.ts';
 import { buildAss, resolveFontsDir, splitCaptionPhrases, timeCaptionPhrases } from './captions.ts';
 import { ensureTenantDirectories } from './tenantRegistry.ts';
+import { PublicError } from './publicError.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -27,6 +28,44 @@ export const EXPORT_LIMITS = {
   /** Render folders older than this are leftovers from a crash and get deleted at startup. */
   staleWorkDirMs: 60 * 60 * 1000,
 } as const;
+
+/**
+ * A refusal written for the owner: a missing tool or an export that ran past the time limit. Extends PublicError so
+ * the exact Arabic text reaches the screen instead of the generic "export failed" fallback.
+ */
+export class ExportToolError extends PublicError {
+  code: string;
+  status: number;
+  constructor(message: string, code: string, status = 503) {
+    super(message);
+    this.code = code;
+    this.status = status;
+  }
+}
+
+export const FFMPEG_MISSING_MESSAGE =
+  'أداة التصدير (ffmpeg) غير متاحة على هذا الجهاز. في نسخة ويندوز ينزّلها التطبيق تلقائياً أول مرة ويحتاج إنترنت: تأكد من الاتصال ثم أعد المحاولة.';
+export const EXPORT_TIMEOUT_MESSAGE =
+  'التصدير أخد وقتاً أطول من المسموح على هذا الجهاز. جرّب جودة 480p أو قلّل عدد المشاهد، ثم أعد المحاولة.';
+
+/** Turns a spawn failure into the message the owner should read. Anything else is rethrown untouched. */
+export function classifyExportToolError(e: unknown): Error {
+  const err = e as { code?: string; killed?: boolean; signal?: string } | null;
+  if (err && err.code === 'ENOENT') return new ExportToolError(FFMPEG_MISSING_MESSAGE, 'FFMPEG_MISSING');
+  if (err && (err.killed === true || err.signal === 'SIGKILL' || err.code === 'ABORT_ERR')) {
+    return new ExportToolError(EXPORT_TIMEOUT_MESSAGE, 'EXPORT_TIMEOUT');
+  }
+  return e as Error;
+}
+
+/** Runs `ffmpeg -version` before an export starts, so a missing tool is explained up front, not after a generic failure. */
+export async function assertExportToolsAvailable(): Promise<void> {
+  try {
+    await execFileAsync('ffmpeg', ['-version'], { timeout: 10_000 });
+  } catch (e) {
+    throw classifyExportToolError(e);
+  }
+}
 
 /** Reads width/height from PNG (IHDR) or JPEG (SOF marker) headers without decoding the image. */
 export function readImageDimensions(buf: Buffer): { width: number; height: number } | null {
@@ -102,22 +141,22 @@ export function validateExportParams(input: {
   const dim = (v: unknown, fallback: number): number => {
     const n = v === undefined || v === null ? fallback : v;
     if (typeof n !== 'number' || !Number.isInteger(n) || n < EXPORT_LIMITS.minDim || n > EXPORT_LIMITS.maxDim) {
-      throw new Error(`أبعاد الفيديو غير صالحة (المسموح ${EXPORT_LIMITS.minDim}–${EXPORT_LIMITS.maxDim} بكسل).`);
+      throw new PublicError(`أبعاد الفيديو غير صالحة (المسموح ${EXPORT_LIMITS.minDim}–${EXPORT_LIMITS.maxDim} بكسل).`);
     }
     return n % 2 === 0 ? n : n - 1; // yuv420p requires even dimensions
   };
   if (!Array.isArray(input.scenes) || input.scenes.length === 0 || input.scenes.length > EXPORT_LIMITS.maxScenes) {
-    throw new Error(`عدد المشاهد يجب أن يكون بين 1 و ${EXPORT_LIMITS.maxScenes}.`);
+    throw new PublicError(`عدد المشاهد يجب أن يكون بين 1 و ${EXPORT_LIMITS.maxScenes}.`);
   }
   for (const [i, sc] of (input.scenes as Array<Record<string, unknown>>).entries()) {
     if (!sc || typeof sc.pngDataUrl !== 'string' || sc.pngDataUrl.length > EXPORT_LIMITS.maxSceneImageBytes * 1.4) {
-      throw new Error(`صورة المشهد رقم ${i + 1} مفقودة أو كبيرة جداً.`);
+      throw new PublicError(`صورة المشهد رقم ${i + 1} مفقودة أو كبيرة جداً.`);
     }
     if (sc.captionText !== undefined && (typeof sc.captionText !== 'string' || sc.captionText.length > 4000)) {
-      throw new Error(`نص تسمية المشهد رقم ${i + 1} غير صالح.`);
+      throw new PublicError(`نص تسمية المشهد رقم ${i + 1} غير صالح.`);
     }
     if (sc.durationSec !== undefined && (typeof sc.durationSec !== 'number' || !Number.isFinite(sc.durationSec))) {
-      throw new Error(`مدة المشهد رقم ${i + 1} غير صالحة.`);
+      throw new PublicError(`مدة المشهد رقم ${i + 1} غير صالحة.`);
     }
   }
   return { width: dim(input.width, 1280), height: dim(input.height, 720) };
@@ -130,12 +169,12 @@ const MAX_CONCURRENT_EXPORTS = 2;
 /** Global cap of 2 renders, and (when an owner is given) only one render per user at a time. */
 export async function withExportSlot<T>(fn: () => Promise<T>, ownerId?: string): Promise<T> {
   if (ownerId && activeOwners.has(ownerId)) {
-    const err = new Error('لديك عملية تصدير قيد التنفيذ بالفعل. انتظر حتى تنتهي.') as Error & { status?: number };
+    const err = new PublicError('لديك عملية تصدير قيد التنفيذ بالفعل. انتظر حتى تنتهي.') as PublicError & { status?: number };
     err.status = 429;
     throw err;
   }
   if (activeExports >= MAX_CONCURRENT_EXPORTS) {
-    const err = new Error('الخادم مشغول بتصدير فيديوهات أخرى، حاول بعد دقائق.') as Error & { status?: number };
+    const err = new PublicError('الخادم مشغول بتصدير فيديوهات أخرى، حاول بعد دقائق.') as PublicError & { status?: number };
     err.status = 503;
     throw err;
   }
@@ -205,20 +244,26 @@ export async function exportScenesToMp4(params: {
   /** Aborts every running ffmpeg (e.g. the client disconnected). */
   signal?: AbortSignal;
 }): Promise<{ videoUrl: string; fileName: string; sizeBytes: number; totalDurationSec: number }> {
+  await assertExportToolsAvailable();
   const tenantDirs = ensureTenantDirectories(params.dataDir || DATA_DIR, params.ownerId);
   const workDir = path.join(tenantDirs.tmpRender, `${params.projectId}_${Date.now()}`);
   fs.mkdirSync(workDir, { recursive: true });
   let outPath = '';
   const deadline = AbortSignal.timeout(EXPORT_LIMITS.overallTimeoutMs);
   const signal = params.signal ? AbortSignal.any([deadline, params.signal]) : deadline;
-  const run = (bin: string, args: string[], cwd?: string) =>
-    execFileAsync(bin, args, {
-      maxBuffer: 20 * 1024 * 1024,
-      timeout: EXPORT_LIMITS.ffmpegTimeoutMs,
-      signal,
-      killSignal: 'SIGKILL',
-      ...(cwd ? { cwd } : {}),
-    });
+  const run = async (bin: string, args: string[], cwd?: string) => {
+    try {
+      return await execFileAsync(bin, args, {
+        maxBuffer: 20 * 1024 * 1024,
+        timeout: EXPORT_LIMITS.ffmpegTimeoutMs,
+        signal,
+        killSignal: 'SIGKILL',
+        ...(cwd ? { cwd } : {}),
+      });
+    } catch (e) {
+      throw classifyExportToolError(e);
+    }
+  };
 
   try {
     const declaredTotal = params.scenes.reduce(
@@ -226,7 +271,7 @@ export async function exportScenesToMp4(params: {
       0
     );
     if (declaredTotal > EXPORT_LIMITS.maxTotalDurationSec) {
-      throw new Error(`مدة الفيديو الإجمالية تتجاوز الحد المسموح (${EXPORT_LIMITS.maxTotalDurationSec / 60} دقيقة).`);
+      throw new PublicError(`مدة الفيديو الإجمالية تتجاوز الحد المسموح (${EXPORT_LIMITS.maxTotalDurationSec / 60} دقيقة).`);
     }
     const segmentPaths: string[] = [];
     let totalDurationSec = 0;
@@ -248,7 +293,7 @@ export async function exportScenesToMp4(params: {
         imgBuffer[1] === 0xd8 &&
         imgBuffer[2] === 0xff;
       if (!isPng && !isJpeg) {
-        throw new Error(`بيانات صورة المشهد رقم ${i + 1} تالفة أو غير صالحة للتصدير.`);
+        throw new PublicError(`بيانات صورة المشهد رقم ${i + 1} تالفة أو غير صالحة للتصدير.`);
       }
       const dims = readImageDimensions(imgBuffer);
       if (
@@ -259,7 +304,7 @@ export async function exportScenesToMp4(params: {
         dims.height > EXPORT_LIMITS.maxImageSide ||
         dims.width * dims.height > EXPORT_LIMITS.maxImagePixels
       ) {
-        throw new Error(`أبعاد صورة المشهد رقم ${i + 1} غير مسموحة (الحد ${EXPORT_LIMITS.maxImageSide} بكسل).`);
+        throw new PublicError(`أبعاد صورة المشهد رقم ${i + 1} غير مسموحة (الحد ${EXPORT_LIMITS.maxImageSide} بكسل).`);
       }
       const imgPath = path.join(workDir, `scene_${i}.${isJpeg ? 'jpg' : 'png'}`);
       fs.writeFileSync(imgPath, imgBuffer);
@@ -278,7 +323,7 @@ export async function exportScenesToMp4(params: {
       }
       totalDurationSec += duration;
       if (totalDurationSec > EXPORT_LIMITS.maxTotalDurationSec) {
-        throw new Error(`مدة الفيديو الإجمالية تتجاوز الحد المسموح (${EXPORT_LIMITS.maxTotalDurationSec / 60} دقيقة).`);
+        throw new PublicError(`مدة الفيديو الإجمالية تتجاوز الحد المسموح (${EXPORT_LIMITS.maxTotalDurationSec / 60} دقيقة).`);
       }
 
       const scaleFilter = `scale=${params.width}:${params.height}:force_original_aspect_ratio=decrease,pad=${params.width}:${params.height}:(ow-iw)/2:(oh-ih)/2,format=yuv420p`;
