@@ -1459,7 +1459,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
   // owner had uploaded was still on disk but missing from the screen.
   app.get('/api/library/books', security.requireAuth(), async (req, res) => {
     try {
-      const list = await loadTenantIndexedBooks(req.auth!.uid);
+      const list = await loadTenantIndexedBooks(req.auth!.uid, dataDir);
       res.json({
         books: list.map((b) => ({
           id: b.bookId,
