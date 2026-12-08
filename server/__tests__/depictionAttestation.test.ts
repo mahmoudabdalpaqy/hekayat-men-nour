@@ -65,10 +65,13 @@ describe('owner attestation for code-drawn frames', () => {
   it('refuses an attested approval for a frame that was never in the reviewed list', async () => {
     const img = await inspectImageDataUrl(`data:image/png;base64,${png.toString('base64')}`);
     const unseen = 'f'.repeat(64);
-    const { token } = issueAttestedApproval(img, 'u1', 'canvas-frame', reviewed(img, { reviewedFrameHashes: [unseen] }), ENV);
-    const check = verifyApproval(token, img.buffer, 'u1', ENV);
-    assert.equal(check.ok, false);
-    assert.equal((check as { reason: string }).reason, 'not-reviewed');
+    // The check moved from verification to issuance: the token now carries the review as one constant-size digest
+    // instead of the whole hash list (a twenty-frame review made a 2,300-character token the verifier refused), so
+    // the list is only known where the token is minted. The property is unchanged: an unreviewed frame gets no token.
+    assert.throws(
+      () => issueAttestedApproval(img, 'u1', 'canvas-frame', reviewed(img, { reviewedFrameHashes: [unseen] }), ENV),
+      (e: unknown) => (e as { code?: string }).code === 'IMAGE_NOT_REVIEWED'
+    );
   });
 
   it('refuses an attested approval with no owner instruction reference or no scenes', async () => {

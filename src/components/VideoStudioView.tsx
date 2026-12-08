@@ -18,7 +18,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useStudioData } from '../contexts/StudioDataContext';
 import { useAiOff } from '../hooks/useAiOff';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
-import { OWNER_INSTRUCTION_REF, sha256OfPng } from '../lib/depictionReview';
+import { OWNER_INSTRUCTION_REF, reviewSetDigest, sha256OfPng } from '../lib/depictionReview';
 import { authFetch, fetchAuthorizedMediaUrl } from '../lib/apiClient';
 import { getDimensions, loadImageElement, renderSceneToCanvas } from '../lib/canvasRenderer';
 import type { StudioScene, VideoProject } from '../types/studio';
@@ -666,6 +666,8 @@ export function VideoStudioView({
         }
       }
       const reviewedHashes = drawn.map((d) => d.hash);
+      // One value that stands for the whole review, sent with the export so a token from another review is refused.
+      const reviewSet = await reviewSetDigest(reviewedHashes);
 
       // The whole review travels in one request per slice. The server's guard counts requests, not frames, so a
       // twenty-plate review used to spend the entire allowance and leave nothing for a retry; a 429 now carries
@@ -768,6 +770,7 @@ export function VideoStudioView({
           width: dims.width,
           height: dims.height,
           scenes: renderedSlides,
+          reviewSet,
           customAudioUrl: customAudioUrl || undefined,
           burnCaptions,
           reveal: mode === 'whiteboard',

@@ -85,6 +85,18 @@ export function sha256Hex(buf: Buffer): string {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
+/**
+ * One constant-size value for a whole review: SHA-256 over the sorted, de-duplicated reviewed frame hashes.
+ *
+ * The token used to carry every reviewed hash, so a twenty-frame review produced a 2,300-character token and the
+ * verifier refused it as malformed. A token that grows with the number of scenes is the defect: this digest stands
+ * for the review at any size, and the rule that only a reviewed frame can be approved is enforced where the review
+ * is known - at issue time, which refuses a frame whose hash is not in the reviewed list.
+ */
+export function reviewSetDigest(hashes: string[]): string {
+  return sha256Hex(Buffer.from([...new Set(hashes)].sort().join('\n'), 'utf8'));
+}
+
 export interface DecodedImage {
   buffer: Buffer;
   mime: 'image/png' | 'image/jpeg';
@@ -166,6 +178,11 @@ export function issueAttestedApproval(
   env: NodeJS.ProcessEnv = process.env,
   now = Date.now()
 ): { token: string; expiresAt: string } {
+  // The token carries the review as one digest, so the only place that can still compare a frame against the list of
+  // reviewed frames is here, where the list is. A frame that was not looked at never gets a token.
+  if (!attestation.reviewedFrameHashes.includes(img.sha256)) {
+    throw new ImageApprovalError(422, 'هذه اللوحة ليست ضمن اللوحات التي راجعها المالك، فلا يُصدر لها اعتماد.', 'IMAGE_NOT_REVIEWED');
+  }
   const body = {
     v: 1,
     h: img.sha256,
@@ -178,7 +195,9 @@ export function issueAttestedApproval(
       ref: attestation.ownerInstructionRef,
       noImportedImage: true,
       sceneNumbers: attestation.sceneNumbers,
-      hashes: attestation.reviewedFrameHashes,
+      // The review, as one constant-size value plus its frame count, never as a list that grows with the scene count.
+      set: reviewSetDigest(attestation.reviewedFrameHashes),
+      frames: attestation.reviewedFrameHashes.length,
       at: new Date(now).toISOString(),
     },
     iat: now,
@@ -194,7 +213,9 @@ export function verifyApproval(
   imageBytes: Buffer,
   ownerId: string,
   env: NodeJS.ProcessEnv = process.env,
-  now = Date.now()
+  now = Date.now(),
+  /** The review set the caller expects this token to belong to; a token from another review is refused. */
+  expectedReviewSet?: string
 ): { ok: true } | { ok: false; reason: string } {
   if (typeof token !== 'string' || token.length > 2000) return { ok: false, reason: 'missing' };
   const [payload, sig, extra] = token.split('.');
@@ -220,7 +241,8 @@ export function verifyApproval(
       ref?: string;
       noImportedImage?: boolean;
       sceneNumbers?: number[];
-      hashes?: string[];
+      set?: string;
+      frames?: number;
       at?: string;
     };
   };
@@ -239,14 +261,19 @@ export function verifyApproval(
     // A review, not a scan: it stands only for frames that were rendered and looked at, and only while the owner's
     // delegation is recorded on it.
     const att = body.att ?? {};
-    const reviewed = Array.isArray(att.hashes) ? att.hashes : [];
     if (att.basis !== OWNER_REVIEW_BASIS) return { ok: false, reason: 'not-reviewed' };
     // The confirmation belongs to the user who made it, never to an agent standing in for them.
     if (att.by !== ownerId) return { ok: false, reason: 'other-reviewer' };
     if (typeof att.ref !== 'string' || att.ref.length < 12) return { ok: false, reason: 'no-instruction' };
     if (!Array.isArray(att.sceneNumbers) || att.sceneNumbers.length === 0) return { ok: false, reason: 'no-scenes' };
     if (att.noImportedImage !== true) return { ok: false, reason: 'imported-image' };
-    if (!reviewed.includes(body.h)) return { ok: false, reason: 'not-reviewed' };
+    // The token names the review it belongs to as one digest. A token minted for a different review set is not this
+    // frame's approval, and a token with no set at all is not a review.
+    if (typeof att.set !== 'string' || !/^[0-9a-f]{64}$/.test(att.set)) return { ok: false, reason: 'not-reviewed' };
+    if (typeof att.frames !== 'number' || !Number.isInteger(att.frames) || att.frames < 1) {
+      return { ok: false, reason: 'not-reviewed' };
+    }
+    if (expectedReviewSet && att.set !== expectedReviewSet) return { ok: false, reason: 'other-review' };
   }
   return { ok: true };
 }

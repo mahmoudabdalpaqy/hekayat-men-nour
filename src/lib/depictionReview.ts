@@ -9,6 +9,17 @@ export const OWNER_INSTRUCTION_REF =
   'wamid.HBgMMjAxMTMxNTc5NDYzFQIAEhggQUMzQzMxNUNCRjU1NTNGNEQ4QUFCMUI3NENCNDVBRjEA';
 
 /** SHA-256 of a PNG data URL, matching how the server hashes the frame bytes it inspects. */
+/**
+ * One constant-size value for a whole review: SHA-256 over the sorted reviewed frame hashes. The approval token
+ * carries this instead of the full list, so a token does not grow with the number of scenes.
+ */
+export async function reviewSetDigest(hashes: string[]): Promise<string> {
+  const joined = [...new Set(hashes)].sort().join('\n');
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(joined));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** SHA-256 of a PNG data URL, matching how the server hashes the frame bytes it inspects. */
 export async function sha256OfPng(dataUrl: string): Promise<string> {
   const base64 = dataUrl.split(',')[1] ?? '';
   const binary = atob(base64);

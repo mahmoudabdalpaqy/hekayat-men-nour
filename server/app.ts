@@ -2154,7 +2154,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
     let reservation: QuotaReservation | null = null;
     try {
       const auth = req.auth!;
-      const { projectId, storyId, width, height, scenes, customAudioUrl, burnCaptions, reveal, kenBurns } = req.body as {
+      const { projectId, storyId, width, height, scenes, customAudioUrl, burnCaptions, reveal, kenBurns, reviewSet } = req.body as {
         projectId?: string;
         storyId?: string;
         width?: number;
@@ -2171,7 +2171,11 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
         burnCaptions?: boolean;
         reveal?: boolean;
         kenBurns?: boolean;
+        /** Digest of the review the client believes it approved; a token from another review set is refused. */
+        reviewSet?: string;
       };
+
+      const expectedReviewSet = typeof reviewSet === 'string' && /^[0-9a-f]{64}$/.test(reviewSet) ? reviewSet : undefined;
 
       if (!scenes || scenes.length === 0) {
         res.status(400).json({ error: 'لا توجد مشاهد للتصدير.' });
@@ -2189,7 +2193,7 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
       // Depiction policy: every frame needs a server-issued approval for exactly these bytes and this user.
       for (const [i, sc] of scenes.entries()) {
         const body = Buffer.from(String(sc.pngDataUrl).replace(/^data:image\/\w+;base64,/, ''), 'base64');
-        const check = verifyApproval(sc.approvalToken, body, auth.uid);
+        const check = verifyApproval(sc.approvalToken, body, auth.uid, process.env, Date.now(), expectedReviewSet);
         if (check.ok && sc.hasImportedImage === true) {
           // A reviewed frame never stands for a scene that carries an imported image: that one keeps the mandatory scan.
           res.status(403).json({
