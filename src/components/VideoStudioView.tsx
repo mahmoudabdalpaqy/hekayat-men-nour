@@ -611,11 +611,12 @@ export function VideoStudioView({
         durationSec: number;
         audioUrl?: string;
         captionText?: string;
+        title?: string;
         approvalToken?: string;
         hasImportedImage?: boolean;
       }> = [];
       // Every frame is rendered first, so the frames the reviewer sees are exactly the frames that get exported.
-      const drawn: Array<{ pngDataUrl: string; durationSec: number; audioUrl?: string; captionText?: string; hasImportedImage: boolean; hash: string; sceneIndex: number }> = [];
+      const drawn: Array<{ pngDataUrl: string; durationSec: number; audioUrl?: string; captionText?: string; title?: string; hasImportedImage: boolean; hash: string; sceneIndex: number }> = [];
       for (let i = 0; i < scenes.length; i++) {
         const sc = scenes[i];
         const img = await loadBackdrop(backdropMode === 'none' ? undefined : sc.backdropImage);
@@ -645,6 +646,7 @@ export function VideoStudioView({
           durationSec: sc.durationSec,
           audioUrl: sc.audioUrl,
           captionText: sc.narrationText,
+          title: sc.title,
           hasImportedImage: backdropMode === 'none' ? false : Boolean(sc.backdropImage),
           hash: await sha256OfPng(frameUrl),
           sceneIndex: i,
@@ -696,6 +698,7 @@ export function VideoStudioView({
           durationSec: frame.durationSec,
           audioUrl: frame.audioUrl,
           captionText: frame.captionText,
+          title: frame.title,
           hasImportedImage: frame.hasImportedImage,
         });
       }

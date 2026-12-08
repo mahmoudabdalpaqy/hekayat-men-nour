@@ -111,7 +111,7 @@ export function VideoPipelinePanel({ onOpenStudio }: { onOpenStudio?: (storyId?:
     setEditing(null);
   };
 
-  const create = () => call('create', '/api/video-pipeline', 'POST', { mode, title: options.find((o) => o.id === bookId)?.title, source: { kind: 'book', bookId }, settings: { durationSec: 90, maxScenes: 8 } });
+  const create = () => call('create', '/api/video-pipeline', 'POST', { mode, title: options.find((o) => o.id === bookId)?.title, source: { kind: 'book', bookId }, settings: { durationSec: 90, maxScenes: 24 } });
   const waiting = (p: Project) => STAGE_ORDER.find((s) => p.stages[s]?.status === 'needs_review');
 
   return (

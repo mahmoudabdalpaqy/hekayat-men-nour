@@ -196,6 +196,8 @@ export interface ExportSceneInput {
   durationSec: number;
   audioUrl?: string;
   captionText?: string;
+  /** The headline already drawn on the page, so the caption can skip a repeat of it. */
+  title?: string;
 }
 
 function resolveTenantAudioPath(tenantAudioDir: string, audioUrl?: string): string | null {
@@ -333,10 +335,13 @@ export async function exportScenesToMp4(params: {
       let captionFilter = '';
       // One sentence is one caption. Splitting it into short phrases showed a hadith or a verse in
       // fragments across the scene; the renderer now shrinks and wraps instead.
-      const captionText =
+      // When the caption repeats the headline that is already drawn on the page, it is not burned
+      // again: one sentence appears once on screen, at the large size.
+      const rawCaption =
         params.burnCaptions && typeof scene.captionText === 'string'
           ? scene.captionText.replace(/\s+/g, ' ').trim().slice(0, 2000)
           : '';
+      const captionText = rawCaption && rawCaption !== (scene.title ?? '').replace(/\s+/g, ' ').trim() ? rawCaption : '';
       if (captionText) {
         const assName = `cap_${i}.ass`;
         fs.writeFileSync(

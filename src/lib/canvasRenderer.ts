@@ -451,8 +451,10 @@ export function renderSceneToCanvas(params: {
     ctx.restore();
   }
 
-  // Synchronized Arabic Subtitle Bar at Bottom
+  // Synchronized Arabic Subtitle Bar at Bottom. When the caption repeats the headline that is
+  // already drawn above it, nothing is added: one sentence appears once, at the large size.
   if (config.showSubtitleBar === false) return;
+  if ((scene.subtitleText ?? '').replace(/\s+/g, ' ').trim() === (scene.title ?? '').replace(/\s+/g, ' ').trim()) return;
   const subBoxW = w - 100;
   const subBoxH = subtitleZoneH - 28;
   const subBoxX = 50;

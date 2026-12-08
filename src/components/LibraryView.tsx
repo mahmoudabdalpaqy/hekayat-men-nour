@@ -235,7 +235,7 @@ export function LibraryView({ onOpenPage, onOpenVideoProject }: LibraryViewProps
       const res = await authFetch(`/api/library/book/${bookSummary.bookId}/video-scenes`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ level: bookSummary.level, durationSec: 120, maxScenes: 8 }),
+        body: JSON.stringify({ level: bookSummary.level, durationSec: 120, maxScenes: 24 }),
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string; scenes?: StudioScene[]; totalDurationSec?: number };
       if (!res.ok) throw new Error(data.error || t('lib_err_make_video'));
