@@ -167,9 +167,9 @@ export function scenesFromSummaryLines(params: ScenesFromSummaryParams): ScenesF
       statHighlight: '',
       timelineYear: '',
       // "Where is this from?" answered inside the video: page plus book title.
-      // A placeholder title ("الرف العام" plus an id) must never reach the screen: cite the page
-      // alone, or drop the line, rather than print an internal id at the viewer.
-      sourceCitation: realBookTitle(params.bookTitle) ? `ص ${page} — ${params.bookTitle.trim()}` : `ص ${page}`,
+      // A placeholder title ("الرف العام" plus an id) must never reach the screen: with no real
+      // book name the whole citation line is dropped, rather than printing an internal id.
+      sourceCitation: realBookTitle(params.bookTitle) ? `ص ${page} — ${params.bookTitle.trim()}` : '',
       durationSec: durations[idx],
       backdropImage: BACKDROP_IMAGE_MAP[motif],
       sourcePage: line.pdfPageNumber,

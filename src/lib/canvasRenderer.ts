@@ -381,10 +381,13 @@ export function renderSceneToCanvas(params: {
       ctx.fillText(line, w / 2, titleY + i * Math.round(w * 0.045));
     });
 
-    // Source citation badge text (unboxed)
-    ctx.fillStyle = palette.gold;
-    ctx.font = `500 ${Math.round(w * 0.016)}px "${config.fontFamily}", sans-serif`;
-    ctx.fillText(`المرجع: ${scene.sourceCitation}`, w / 2, titleY + titleLines.slice(0, 2).length * Math.round(w * 0.045) + 12);
+    // Source citation badge text (unboxed). With no real citation the whole line is skipped
+    // rather than leaving a bare "المرجع:" behind.
+    if (scene.sourceCitation && scene.sourceCitation.trim()) {
+      ctx.fillStyle = palette.gold;
+      ctx.font = `500 ${Math.round(w * 0.016)}px "${config.fontFamily}", sans-serif`;
+      ctx.fillText(`المرجع: ${scene.sourceCitation}`, w / 2, titleY + titleLines.slice(0, 2).length * Math.round(w * 0.045) + 12);
+    }
     ctx.restore();
   }
 
