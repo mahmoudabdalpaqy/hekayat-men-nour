@@ -1,0 +1,121 @@
+{
+  "projectId": "salman-local-001",
+  "title": "حديث إسلام سلمان",
+  "sourceName": "سيرة ابن هشام (ت 213 هـ)",
+  "sourceEdition": "دار الجيل، بيروت 1411 هـ — نسخة OpenITI JK000797",
+  "licenseNote": "النص التراثي في الملك العام؛ النسخة الرقمية من OpenITI بترخيص يذكر المصدر ويمنع الاستخدام التجاري.",
+  "voice": "ar_JO-kareem-medium",
+  "width": 1280,
+  "height": 720,
+  "fps": 24,
+  "scenes": [
+    {
+      "sceneId": "scene_01",
+      "order": 1,
+      "kind": "title",
+      "title": "حديث إسلام سلمان",
+      "narrationText": "حديثُ إسلامِ سلمان الفارسي، كما رواه ابن هشام.",
+      "subtitleText": "من سيرة ابن هشام",
+      "visualMotif": "mosque_arch",
+      "statHighlight": "",
+      "timelineYear": "قبل الهجرة",
+      "sourceCitation": "سيرة ابن هشام، ص 40"
+    },
+    {
+      "sceneId": "scene_02",
+      "order": 2,
+      "kind": "story",
+      "title": "فتى من أصبهان",
+      "narrationText": "كان سلمان فارسيًّا من أهل أصبهان، حبسه أبوه في بيته، واجتهد في المجوسية حتى صار قَطِنَ النار التي يُوقِدونها.",
+      "subtitleText": "كان قَطِنَ النار لا يدعها تخبو ساعة",
+      "visualMotif": "crescent_lantern",
+      "statHighlight": "أصبهان، جَي",
+      "timelineYear": "قبل الهجرة",
+      "sourceCitation": "سيرة ابن هشام، ص 40"
+    },
+    {
+      "sceneId": "scene_03",
+      "order": 3,
+      "kind": "story",
+      "title": "صوت من كنيسة",
+      "narrationText": "فمرَّ يومًا بكنيسةٍ للنصارى، فسمع أصواتهم وهم يصلّون، فأعجبته صلاتهم وقال: هذا واللهِ خيرٌ من الدين الذي نحن عليه.",
+      "subtitleText": "هذا واللهِ خيرٌ من الدين الذي نحن عليه",
+      "visualMotif": "mosque_arch",
+      "statHighlight": "حتى غربت الشمس",
+      "timelineYear": "",
+      "sourceCitation": "سيرة ابن هشام، ص 41"
+    },
+    {
+      "sceneId": "scene_04",
+      "order": 4,
+      "kind": "story",
+      "title": "قيد في الرجل",
+      "narrationText": "فرجع إلى أبيه، فخافه فجعل في رجله قيدًا وحبسه في بيته.",
+      "subtitleText": "فجعل في رجله قيدًا وحبسه في بيته",
+      "visualMotif": "manuscript_scroll",
+      "statHighlight": "أين أصلُ هذا الدين؟",
+      "timelineYear": "",
+      "sourceCitation": "سيرة ابن هشام، ص 41"
+    },
+    {
+      "sceneId": "scene_05",
+      "order": 5,
+      "kind": "story",
+      "title": "أسقفٌ خان الأمانة",
+      "narrationText": "ثم قدم ركبٌ من الشام فخرج معهم، فلزم أسقفًا كان يأمر بالصدقة ثم يكتنزها لنفسه، حتى جمع سبعَ قِلالٍ من ذهبٍ ووَرِق.",
+      "subtitleText": "يأمرهم بالصدقة ثم يكتنزها لنفسه",
+      "visualMotif": "justice_scale",
+      "statHighlight": "سبع قِلال من ذهب ووَرِق",
+      "timelineYear": "",
+      "sourceCitation": "سيرة ابن هشام، ص 42"
+    },
+    {
+      "sceneId": "scene_06",
+      "order": 6,
+      "kind": "story",
+      "title": "رجل صالح",
+      "narrationText": "ثم جاءوا برجلٍ صالحٍ مكانه، فما رأى سلمان أفضلَ منه ولا أزهدَ في الدنيا، فأحبّه حبًّا لم يُحِبَّ شيئًا قبله مثله.",
+      "subtitleText": "فأحببته حبًّا لم أُحِبَّ شيئًا قبله مثله",
+      "visualMotif": "palm_courtyard",
+      "statHighlight": "لا أدأبَ ليلًا ونهارًا",
+      "timelineYear": "",
+      "sourceCitation": "سيرة ابن هشام، ص 42"
+    },
+    {
+      "sceneId": "scene_07",
+      "order": 7,
+      "kind": "story",
+      "title": "سلسلة الوصايا",
+      "narrationText": "فلما حضرته الوفاة أوصى به إلى رجلٍ بالموصل، ثم إلى نصيبين، ثم إلى عمورية.",
+      "subtitleText": "الموصل، ثم نصيبين، ثم عمورية",
+      "visualMotif": "caravan_map",
+      "statHighlight": "الموصل، نصيبين، عمورية",
+      "timelineYear": "",
+      "sourceCitation": "سيرة ابن هشام، ص 43"
+    },
+    {
+      "sceneId": "scene_08",
+      "order": 8,
+      "kind": "story",
+      "title": "بشارة بنبيّ",
+      "narrationText": "وقال له صاحب عمورية: قد أظلَّ زمانُ نبيٍّ يخرج بأرض العرب، مهاجرُه بين حرّتين بينهما نخل، يأكل الهدية ولا يأكل الصدقة.",
+      "subtitleText": "يأكل الهدية ولا يأكل الصدقة",
+      "visualMotif": "desert_horizon",
+      "statHighlight": "أرض بين حرّتين بينهما نخل",
+      "timelineYear": "",
+      "sourceCitation": "سيرة ابن هشام، ص 43"
+    },
+    {
+      "sceneId": "scene_09",
+      "order": 9,
+      "kind": "closing",
+      "title": "إلى أرض العرب",
+      "narrationText": "ثم حُمل إلى أرض العرب فبِيع عبدًا، حتى بلغ المدينة، فعرفها بصفة صاحبه. النص كاملًا في مكتبة التطبيق.",
+      "subtitleText": "فعرفها بصفة صاحبه",
+      "visualMotif": "timeline_milestone",
+      "statHighlight": "وادي القرى، المدينة",
+      "timelineYear": "قبل الهجرة",
+      "sourceCitation": "سيرة ابن هشام، ص 44"
+    }
+  ]
+}
