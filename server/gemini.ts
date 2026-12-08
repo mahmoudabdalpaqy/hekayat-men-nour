@@ -4,6 +4,7 @@ import { MODELS, MODEL_FALLBACKS } from './models.ts';
 import { enforceVisualPromptPolicy } from './depictionPolicy.ts';
 import { callGroq, groqEnabled, isGroqCompatible } from './groq.ts';
 import { PublicError } from './publicError.ts';
+import { assertEgyptianNarration } from './dialect.ts';
 import type { BookChunk } from './libraryStore.ts';
 import type { StudioScene } from './studioSceneTypes.ts';
 import { normalizeArabic } from './libraryStore.ts';
@@ -829,6 +830,10 @@ ${params.storyText}`,
       backdropImage: motifImageMap[motif],
     };
   });
+
+  // The scene prompt asks for Egyptian colloquial narration. A model that answers in fusha anyway
+  // must fail here, before any audio exists, instead of becoming a video that sounds wrong.
+  assertEgyptianNarration(scenes);
 
   return {
     scenes,
