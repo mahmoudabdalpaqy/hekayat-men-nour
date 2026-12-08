@@ -69,6 +69,15 @@ export function stripLeadingPageMarker(text: string): string {
     .replace(/^(?:ص(?:فحة)?\s*[0-9\u0660-\u0669]+|[0-9\u0660-\u0669]+\s*[-–—.:)])\s*[:.\-–—]?\s*/, '');
 }
 
+/** True when the title is a real name and not a placeholder carrying an internal id. */
+function realBookTitle(title: string | undefined): boolean {
+  const t = (title ?? '').trim();
+  if (!t) return false;
+  if (/\d{6,}/.test(t)) return false;
+  if (/الرف العام/.test(t)) return false;
+  return t.length >= 3;
+}
+
 /** A short scene title taken from the sentence itself: the first few words, never a paraphrase. */
 export function titleFromLine(text: string, maxWords = 7): string {
   const words = stripLeadingPageMarker(text).split(/\s+/).filter(Boolean);
@@ -158,7 +167,9 @@ export function scenesFromSummaryLines(params: ScenesFromSummaryParams): ScenesF
       statHighlight: '',
       timelineYear: '',
       // "Where is this from?" answered inside the video: page plus book title.
-      sourceCitation: `ص ${page} — ${params.bookTitle}`,
+      // A placeholder title ("الرف العام" plus an id) must never reach the screen: cite the page
+      // alone, or drop the line, rather than print an internal id at the viewer.
+      sourceCitation: realBookTitle(params.bookTitle) ? `ص ${page} — ${params.bookTitle.trim()}` : `ص ${page}`,
       durationSec: durations[idx],
       backdropImage: BACKDROP_IMAGE_MAP[motif],
       sourcePage: line.pdfPageNumber,

@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { promisify } from 'util';
 import { DATA_DIR } from './libraryStore.ts';
-import { buildAss, resolveFontsDir, splitCaptionPhrases, timeCaptionPhrases } from './captions.ts';
+import { buildAss, resolveFontsDir, timeCaptionPhrases } from './captions.ts';
 import { ensureTenantDirectories } from './tenantRegistry.ts';
 import { PublicError } from './publicError.ts';
 
@@ -331,15 +331,17 @@ export async function exportScenesToMp4(params: {
       // Burned Arabic captions (libass shapes RTL text). Paths stay relative to workDir so no filter escaping is needed.
       let vf = scaleFilter;
       let captionFilter = '';
-      const captionPhrases =
+      // One sentence is one caption. Splitting it into short phrases showed a hadith or a verse in
+      // fragments across the scene; the renderer now shrinks and wraps instead.
+      const captionText =
         params.burnCaptions && typeof scene.captionText === 'string'
-          ? splitCaptionPhrases(scene.captionText.slice(0, 2000))
-          : [];
-      if (captionPhrases.length > 0) {
+          ? scene.captionText.replace(/\s+/g, ' ').trim().slice(0, 2000)
+          : '';
+      if (captionText) {
         const assName = `cap_${i}.ass`;
         fs.writeFileSync(
           path.join(workDir, assName),
-          buildAss(timeCaptionPhrases(captionPhrases, duration), params.width, params.height),
+          buildAss(timeCaptionPhrases([captionText], duration), params.width, params.height),
           'utf8'
         );
         const fontsDir = resolveFontsDir();

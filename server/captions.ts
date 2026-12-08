@@ -56,14 +56,14 @@ function assEscape(text: string): string {
 
 /** ASS subtitle file text; libass does Arabic shaping and right-to-left ordering. */
 export function buildAss(segments: CaptionSegment[], width: number, height: number, fontName = 'Noto Sans Arabic'): string {
-  const fontSize = Math.round(Math.min(width, height) * 0.052);
+  const baseFont = Math.round(Math.min(width, height) * 0.052);
+  const minFont = Math.max(12, Math.round(baseFont * 0.62));
   const marginV = Math.round(height * (height > width ? 0.16 : 0.09));
   const marginH = Math.round(width * 0.08);
   const usable = Math.max(120, width - marginH * 2);
-  // Rough per-character advance for Arabic at this size; used to wrap before libass has to.
-  const charW = fontSize * 0.56;
-  const perLine = Math.max(12, Math.floor(usable / charW));
-  const wrapLines = (text: string): string[] => {
+
+  const wrapAt = (text: string, font: number): string[] => {
+    const perLine = Math.max(10, Math.floor(usable / (font * 0.56)));
     const words = text.split(' ').filter(Boolean);
     const lines: string[] = [];
     let line = '';
@@ -78,24 +78,38 @@ export function buildAss(segments: CaptionSegment[], width: number, height: numb
     if (line) lines.push(line);
     return lines.length ? lines : [text];
   };
-  // Each line becomes its own cue, so every line gets a centred box of its own width.
-  // One cue with a hard line break made the second line's box sit off-centre under libass.
-  const cues: CaptionSegment[] = [];
+
+  // A sentence is never shown in pieces: one cue carries the whole quote. The font shrinks until
+  // the sentence fits the safe width on one line, and only if it still does not fit at the floor
+  // does it wrap onto two lines. Splitting a hadith or a verse across time would deliver it in
+  // fragments, which is worse than any layout problem.
+  interface Cue { start: number; end: number; lines: string[]; font: number; }
+  const cues: Cue[] = [];
   for (const seg of segments) {
-    const lines = wrapLines(seg.text);
-    if (lines.length <= 1) {
-      cues.push({ ...seg, text: lines[0] ?? seg.text });
+    // Prefer the base size on two lines; shrink only when two lines at that size still overflow.
+    let font = baseFont;
+    let lines = wrapAt(seg.text, font);
+    while (lines.length > 2 && font > minFont) {
+      font -= 1;
+      lines = wrapAt(seg.text, font);
+    }
+    if (lines.length <= 2) {
+      cues.push({ start: seg.start, end: seg.end, lines, font });
       continue;
     }
-    const totalChars = lines.reduce((a, l) => a + l.length, 0) || 1;
-    let cursor = seg.start;
+    // Still too long at the floor: keep the sentence whole but split it in time, two lines per
+    // cue, so no word is ever dropped.
+    const total = lines.reduce((a, l) => a + l.length, 0) || 1;
     const span = Math.max(0.4, seg.end - seg.start);
-    for (const line of lines.slice(0, 3)) {
-      const len = (line.length / totalChars) * span;
-      cues.push({ start: cursor, end: cursor + len, text: line });
+    let cursor = seg.start;
+    for (let i = 0; i < lines.length; i += 2) {
+      const group = lines.slice(i, i + 2);
+      const len = (group.join(' ').length / total) * span;
+      cues.push({ start: cursor, end: cursor + len, lines: group, font });
       cursor += len;
     }
   }
+
   const header = [
     '[Script Info]',
     'ScriptType: v4.00+',
@@ -108,14 +122,25 @@ export function buildAss(segments: CaptionSegment[], width: number, height: numb
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
     // BorderStyle 3 = opaque box behind the text, so white text stays readable on a white page.
     // Shadow 0 and a 4px outline keep a single crisp copy of each glyph.
-    `Style: Default,${fontName},${fontSize},&H00FFFFFF,&H00FFFFFF,&H00000000,&HCC000000,-1,0,0,0,100,100,0,0,3,4,0,2,${marginH},${marginH},${marginV},1`,
+    `Style: Default,${fontName},${baseFont},&H00FFFFFF,&H00FFFFFF,&H00000000,&HCC000000,-1,0,0,0,100,100,0,0,3,4,0,2,${marginH},${marginH},${marginV},1`,
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
   ];
-  const events = cues.map(
-    (s) => `Dialogue: 0,${assTime(s.start)},${assTime(s.end)},Default,,0,0,0,,${assEscape(s.text)}`
-  );
+  const events: string[] = [];
+  for (const cue of cues) {
+    const lineH = Math.round(cue.font * 1.3);
+    // Every line is its own event, centred on the same x with an explicit position. A hard line
+    // break inside one event made libass draw the second line's box off-centre, and two events
+    // at different margins drifted the same way; \pos pins both lines to the same centre.
+    cue.lines.forEach((line, i) => {
+      const lift = (cue.lines.length - 1 - i) * lineH;
+      const y = height - marginV - lift;
+      const x = Math.round(width / 2);
+      const text = `{\\an2\\pos(${x},${y})\\fs${cue.font}}${assEscape(line)}`;
+      events.push(`Dialogue: 0,${assTime(cue.start)},${assTime(cue.end)},Default,,0,0,0,,${text}`);
+    });
+  }
   return [...header, ...events, ''].join('\n');
 }
 
