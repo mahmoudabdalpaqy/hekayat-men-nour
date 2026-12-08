@@ -84,6 +84,15 @@ export function pdfItemsToLines(items: Array<{ str?: string; hasEOL?: boolean; t
   return lines.join('\n');
 }
 
+/** Punctuation that really ends a sentence. A colon does not: it introduces a quote. */
+const SENTENCE_END = /[.\u061F!?\u061B\u2026]/g;
+
+/**
+ * Cuts text into chunks of at most maxChars, preferring to cut where a sentence ends.
+ * A chunk boundary in the middle of a sentence used to hand the summariser a fragment, and the
+ * video then showed half a hadith. Cutting at a terminator keeps every sentence whole inside one
+ * chunk; when no terminator is near the limit it still falls back to a word boundary.
+ */
 export function splitIntoChunks(text: string, maxChars = 1400): string[] {
   const clean = text.replace(/\s+/g, ' ').trim();
   if (!clean) return [];
@@ -94,8 +103,17 @@ export function splitIntoChunks(text: string, maxChars = 1400): string[] {
   while (start < clean.length) {
     let end = Math.min(clean.length, start + maxChars);
     if (end < clean.length) {
-      const lastSpace = clean.lastIndexOf(' ', end);
-      if (lastSpace > start + 400) end = lastSpace;
+      const window = clean.slice(start, end);
+      let lastTerm = -1;
+      for (const m of window.matchAll(SENTENCE_END)) {
+        if (m.index !== undefined) lastTerm = m.index;
+      }
+      if (lastTerm > 400) {
+        end = start + lastTerm + 1;
+      } else {
+        const lastSpace = clean.lastIndexOf(' ', end);
+        if (lastSpace > start + 400) end = lastSpace;
+      }
     }
     chunks.push(clean.slice(start, end).trim());
     start = end;

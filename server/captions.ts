@@ -86,14 +86,15 @@ export function buildAss(segments: CaptionSegment[], width: number, height: numb
   interface Cue { start: number; end: number; lines: string[]; font: number; }
   const cues: Cue[] = [];
   for (const seg of segments) {
-    // Prefer the base size on two lines; shrink only when two lines at that size still overflow.
+    // Prefer the base size on up to three lines; shrink only when three lines at that size
+    // still overflow, so a full hadith or verse stays whole on screen.
     let font = baseFont;
     let lines = wrapAt(seg.text, font);
-    while (lines.length > 2 && font > minFont) {
+    while (lines.length > 3 && font > minFont) {
       font -= 1;
       lines = wrapAt(seg.text, font);
     }
-    if (lines.length <= 2) {
+    if (lines.length <= 3) {
       cues.push({ start: seg.start, end: seg.end, lines, font });
       continue;
     }
@@ -102,8 +103,8 @@ export function buildAss(segments: CaptionSegment[], width: number, height: numb
     const total = lines.reduce((a, l) => a + l.length, 0) || 1;
     const span = Math.max(0.4, seg.end - seg.start);
     let cursor = seg.start;
-    for (let i = 0; i < lines.length; i += 2) {
-      const group = lines.slice(i, i + 2);
+    for (let i = 0; i < lines.length; i += 3) {
+      const group = lines.slice(i, i + 3);
       const len = (group.join(' ').length / total) * span;
       cues.push({ start: cursor, end: cursor + len, lines: group, font });
       cursor += len;

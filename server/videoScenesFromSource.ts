@@ -69,6 +69,11 @@ export function stripLeadingPageMarker(text: string): string {
     .replace(/^(?:ص(?:فحة)?\s*[0-9\u0660-\u0669]+|[0-9\u0660-\u0669]+\s*[-–—.:)])\s*[:.\-–—]?\s*/, '');
 }
 
+/** True when the text ends at a sentence terminator, allowing a closing quote or bracket. */
+export function endsAtTerminator(text: string): boolean {
+  return /[.\u061F!?\u061B\u2026]["'\u00BB\u201D)\]]*$/.test(text.trim());
+}
+
 /** True when the title is a real name and not a placeholder carrying an internal id. */
 function realBookTitle(title: string | undefined): boolean {
   const t = (title ?? '').trim();
@@ -146,7 +151,12 @@ export function scenesFromSummaryLines(params: ScenesFromSummaryParams): ScenesF
     Math.min(SCENE_FROM_SOURCE_LIMITS.maxDurationSec, Math.round(params.durationSec ?? 180)),
   );
 
-  const usable = params.lines.filter((l) => typeof l.text === 'string' && l.text.trim().length > 0);
+  // Invariant: a scene line never ends anywhere except at a real terminator. A line that stops
+  // mid-sentence is a fragment of the book, and showing it cuts a hadith or a verse in half, so it
+  // is dropped here rather than rendered.
+  const usable = params.lines.filter(
+    (l) => typeof l.text === 'string' && l.text.trim().length > 0 && endsAtTerminator(l.text),
+  );
   const picked = pickSpread(usable, maxScenes);
   const durations = distributeDuration(durationSec, picked.length);
   const stamp = params.now ?? Date.now();
