@@ -433,6 +433,8 @@ export const en: Record<keyof typeof ar, string> = {
   vs_err_scenes2: 'Scene creation failed.',
   vs_err_audio: 'Could not generate the audio.',
   vs_err_voice: 'Could not generate the narration.',
+  vs_approval_waiting: 'The server is taking many approvals right now. Waiting {seconds} seconds, then it continues automatically.',
+  vs_approval_busy: 'Could not approve the scene frames: the server is busy right now. Try again in a minute.',
   vs_f_backdrop: 'Scene background',
   vs_backdrop_image: 'Bundled images',
   vs_backdrop_none: 'No background: plain colour',

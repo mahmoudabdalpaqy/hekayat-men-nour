@@ -667,39 +667,66 @@ export function VideoStudioView({
       }
       const reviewedHashes = drawn.map((d) => d.hash);
 
-      for (const frame of drawn) {
-        // The server inspects the exact frame (depiction policy) and signs an approval for it. When the vision scan
-        // cannot run, this review record stands in its place for code-drawn frames only.
-        const apRes = await authFetch('/api/studio/approve-frame', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          // A scene with an imported image carries no attestation at all: it keeps the mandatory vision check.
-          body: JSON.stringify(
-            frame.hasImportedImage
-              ? { pngDataUrl: frame.pngDataUrl }
+      // The whole review travels in one request per slice. The server's guard counts requests, not frames, so a
+      // twenty-plate review used to spend the entire allowance and leave nothing for a retry; a 429 now carries
+      // Retry-After and the same slice is sent again after it, which is what lets a fifty-plate book finish too.
+      const APPROVAL_SLICE = 20;
+      for (let start = 0; start < drawn.length; start += APPROVAL_SLICE) {
+        const slice = drawn.slice(start, start + APPROVAL_SLICE);
+        const payload = {
+          frames: slice.map((frame) => ({
+            pngDataUrl: frame.pngDataUrl,
+            // A scene with an imported image carries no attestation at all: it keeps the mandatory vision check.
+            ...(frame.hasImportedImage
+              ? {}
               : {
-                  pngDataUrl: frame.pngDataUrl,
                   attestation: {
                     noImportedImage: true,
                     sceneNumbers: [frame.sceneIndex + 1],
                     reviewedFrameHashes: reviewedHashes,
                     ownerInstructionRef: OWNER_INSTRUCTION_REF,
                   },
-                }
-          ),
-        });
-        const ap = (await apRes.json().catch(() => ({}))) as { approvalToken?: string; error?: string };
-        if (!apRes.ok || !ap.approvalToken) {
-          throw new Error(ap.error || 'رُفض أحد المشاهد في فحص سياسة عدم التجسيد.');
+                }),
+          })),
+        };
+        let tokens: string[] | null = null;
+        for (let attempt = 0; attempt < 4 && !tokens; attempt += 1) {
+          const apRes = await authFetch('/api/studio/approve-frame', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          const ap = (await apRes.json().catch(() => ({}))) as {
+            approvals?: Array<{ approvalToken?: string }>;
+            error?: string;
+            code?: string;
+          };
+          if (apRes.ok && Array.isArray(ap.approvals) && ap.approvals.length === slice.length) {
+            const got = ap.approvals.map((a) => a.approvalToken);
+            if (got.every((tok): tok is string => typeof tok === 'string' && tok.length > 0)) tokens = got;
+            else break;
+          } else if (apRes.status === 429) {
+            // Too many approval requests this minute: wait the time the server named and send the same slice again.
+            const retryAfter = Number(apRes.headers.get('Retry-After') ?? '') || 10;
+            const waitSec = Math.min(65, Math.max(1, retryAfter));
+            setError(t('vs_approval_waiting', { seconds: waitSec }));
+            await new Promise((r) => setTimeout(r, waitSec * 1000));
+          } else {
+            throw new Error(ap.error || 'رُفض أحد المشاهد في فحص سياسة عدم التجسيد.');
+          }
         }
-        renderedSlides.push({
-          approvalToken: ap.approvalToken,
-          pngDataUrl: frame.pngDataUrl,
-          durationSec: frame.durationSec,
-          audioUrl: frame.audioUrl,
-          captionText: frame.captionText,
-          title: frame.title,
-          hasImportedImage: frame.hasImportedImage,
+        if (!tokens) throw new Error(t('vs_approval_busy'));
+        const approvedTokens = tokens;
+        slice.forEach((frame, k) => {
+          renderedSlides.push({
+            approvalToken: approvedTokens[k],
+            pngDataUrl: frame.pngDataUrl,
+            durationSec: frame.durationSec,
+            audioUrl: frame.audioUrl,
+            captionText: frame.captionText,
+            title: frame.title,
+            hasImportedImage: frame.hasImportedImage,
+          });
         });
       }
 
