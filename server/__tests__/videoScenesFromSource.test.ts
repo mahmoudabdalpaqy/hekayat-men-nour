@@ -119,11 +119,13 @@ describe('video scenes from a book summary', () => {
   });
 
   it('titleFromLine and pageLabel read the source, they do not invent', () => {
-    assert.equal(titleFromLine('غزوة بدر الكبرى كانت أول معركة فاصلة في الإسلام'), 'غزوة بدر الكبرى كانت أول معركة فاصلة');
+    // The headline is the whole sentence: the page draws it large, so a headline that stops
+    // mid-sentence would show the reader half a hadith.
+    assert.equal(titleFromLine('غزوة بدر الكبرى كانت أول معركة فاصلة في الإسلام'), 'غزوة بدر الكبرى كانت أول معركة فاصلة في الإسلام');
     assert.equal(titleFromLine('   '), 'مشهد');
     assert.equal(
       titleFromLine('ص 245 بالشهر أن هذه الآيات أول شهر نزلت في الغار وبأربع آيات مكتوبة في حجر'),
-      'بالشهر أن هذه الآيات أول شهر نزلت',
+      'بالشهر أن هذه الآيات أول شهر نزلت في الغار وبأربع آيات مكتوبة في حجر',
       'علامة الصفحة في أول السطر لا تدخل في عنوان المشهد',
     );
     assert.equal(titleFromLine('245 - ذكر نسب الأنصار وأخبارهم في المدينة'), 'ذكر نسب الأنصار وأخبارهم في المدينة');

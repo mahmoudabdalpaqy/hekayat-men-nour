@@ -209,6 +209,30 @@ export async function loadImageElement(src?: string): Promise<HTMLImageElement |
   });
 }
 
+/**
+ * Wraps text into at most maxLines lines by shrinking the font, never by dropping words.
+ * Slicing the wrapped lines was what cut the scene headline in half on the page.
+ */
+function fitText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  fontPx: number,
+  fontSpec: (px: number) => string,
+  maxLines: number,
+  minPx: number,
+): { lines: string[]; fontPx: number } {
+  let px = fontPx;
+  let lines: string[] = [];
+  for (;;) {
+    ctx.font = fontSpec(px);
+    lines = wrapArabicText(ctx, text, maxWidth);
+    if (lines.length <= maxLines || px <= minPx) break;
+    px = Math.max(minPx, px - Math.max(1, Math.round(fontPx * 0.04)));
+  }
+  return { lines, fontPx: px };
+}
+
 export function renderSceneToCanvas(params: {
   canvas: HTMLCanvasElement;
   scene: StudioScene;
@@ -350,19 +374,35 @@ export function renderSceneToCanvas(params: {
 
     ctx.textAlign = 'right';
     ctx.fillStyle = palette.text;
-    ctx.font = `700 ${Math.round(w * 0.032)}px "Amiri", serif`;
-    const titleLines = wrapArabicText(ctx, scene.title, textMaxW);
-    for (const line of titleLines.slice(0, 2)) {
+    const titleFit = fitText(
+      ctx,
+      scene.title,
+      textMaxW,
+      Math.round(w * 0.032),
+      (px) => `700 ${px}px "Amiri", serif`,
+      3,
+      Math.round(w * 0.022),
+    );
+    ctx.font = `700 ${titleFit.fontPx}px "Amiri", serif`;
+    for (const line of titleFit.lines) {
       ctx.fillText(line, textRight, textY);
-      textY += Math.round(w * 0.044);
+      textY += Math.round(titleFit.fontPx * 1.38);
     }
 
     ctx.fillStyle = palette.muted;
-    ctx.font = `400 ${Math.round(w * 0.018)}px "${config.fontFamily}", sans-serif`;
-    const descLines = wrapArabicText(ctx, scene.visualPrompt, textMaxW);
-    for (const line of descLines.slice(0, 3)) {
+    const descFit = fitText(
+      ctx,
+      scene.visualPrompt,
+      textMaxW,
+      Math.round(w * 0.018),
+      (px) => `400 ${px}px "${config.fontFamily}", sans-serif`,
+      3,
+      Math.round(w * 0.014),
+    );
+    ctx.font = `400 ${descFit.fontPx}px "${config.fontFamily}", sans-serif`;
+    for (const line of descFit.lines) {
       ctx.fillText(line, textRight, textY + 8);
-      textY += Math.round(w * 0.028);
+      textY += Math.round(descFit.fontPx * 1.55);
     }
     ctx.restore();
   } else {
@@ -374,12 +414,21 @@ export function renderSceneToCanvas(params: {
     ctx.save();
     ctx.textAlign = 'center';
     ctx.fillStyle = palette.text;
-    ctx.font = `700 ${Math.round(w * 0.034)}px "Amiri", serif`;
     const titleY = centerY + motifSize * 0.56;
-    const titleLines = wrapArabicText(ctx, scene.title, w - 140);
-    titleLines.slice(0, 2).forEach((line, i) => {
-      ctx.fillText(line, w / 2, titleY + i * Math.round(w * 0.045));
+    const titleFit = fitText(
+      ctx,
+      scene.title,
+      w - 140,
+      Math.round(w * 0.034),
+      (px) => `700 ${px}px "Amiri", serif`,
+      3,
+      Math.round(w * 0.024),
+    );
+    ctx.font = `700 ${titleFit.fontPx}px "Amiri", serif`;
+    titleFit.lines.forEach((line, i) => {
+      ctx.fillText(line, w / 2, titleY + i * Math.round(titleFit.fontPx * 1.32));
     });
+    const titleLines = titleFit.lines;
 
     // Source citation badge text (unboxed). With no real citation the whole line is skipped
     // rather than leaving a bare "المرجع:" behind.

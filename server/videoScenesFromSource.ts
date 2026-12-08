@@ -84,10 +84,12 @@ function realBookTitle(title: string | undefined): boolean {
 }
 
 /** A short scene title taken from the sentence itself: the first few words, never a paraphrase. */
-export function titleFromLine(text: string, maxWords = 7): string {
-  const words = stripLeadingPageMarker(text).split(/\s+/).filter(Boolean);
-  const head = words.slice(0, Math.max(1, maxWords)).join(' ');
-  return head.length > 0 ? head : 'مشهد';
+export function titleFromLine(text: string): string {
+  // The whole sentence, never the first few words: the scene headline is drawn large on the page,
+  // and a headline that stops mid-sentence shows the reader half a hadith. The renderer wraps and
+  // shrinks it to fit instead.
+  const whole = stripLeadingPageMarker(text).replace(/\s+/g, ' ').trim();
+  return whole.length > 0 ? whole : 'مشهد';
 }
 
 /** The page as the reader sees it: printed page when the book has one, PDF page otherwise. */

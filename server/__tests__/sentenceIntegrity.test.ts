@@ -30,9 +30,9 @@ test('a fragment that stops mid-sentence never becomes a scene', () => {
     bookId: 'book_test',
     bookTitle: 'السيرة النبوية',
     lines: [
-      { chunkId: 'c1', text: FRAGMENT, pdfPageNumber: 1 },
-      { chunkId: 'c1', text: HADITH, pdfPageNumber: 1 },
-      { chunkId: 'c2', text: 'وقال صلى الله عليه وسلم إنما الأعمال بالنيات.', pdfPageNumber: 2 },
+      { chunkId: 'c1', text: FRAGMENT, pdfPageNumber: 1, printedPageNumber: null, section: 'باب العلم', charStart: 0, charEnd: 10, score: 1 },
+      { chunkId: 'c1', text: HADITH, pdfPageNumber: 1, printedPageNumber: null, section: 'باب العلم', charStart: 11, charEnd: 80, score: 1 },
+      { chunkId: 'c2', text: 'وقال صلى الله عليه وسلم إنما الأعمال بالنيات.', pdfPageNumber: 2, printedPageNumber: null, section: 'باب العلم', charStart: 0, charEnd: 44, score: 1 },
     ],
     mode: 'whiteboard',
     durationSec: 30,
@@ -50,4 +50,11 @@ test('a fragment that stops mid-sentence never becomes a scene', () => {
     !built.scenes.some((s) => s.subtitleText.trim() === FRAGMENT),
     'the mid-sentence fragment was rendered as a scene',
   );
+  // The headline drawn on the page must end at a terminator too, not just the caption.
+  for (const scene of built.scenes) {
+    assert.ok(
+      endsAtTerminator(scene.title),
+      `a scene headline stops mid-sentence: ...${scene.title.slice(-60)}`,
+    );
+  }
 });
