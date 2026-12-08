@@ -103,6 +103,9 @@ export function VideoStudioView({
   const [customAudioUrl, setCustomAudioUrl] = useState<string>('');
 
   const [scenes, setScenes] = useState<StudioScene[]>([]);
+  // 'image' draws each scene over its bundled backdrop; 'none' draws text on a plain colour, which the frame review
+  // covers directly. Switchable so the owner's answer about the bundled images is a one-line change.
+  const [backdropMode, setBackdropMode] = useState<'image' | 'none'>('image');
   const scenesRef = useRef<StudioScene[]>([]);
   useEffect(() => {
     scenesRef.current = scenes;
@@ -124,7 +127,7 @@ export function VideoStudioView({
     id: `video-studio-${mode}`,
     enabled: !projectId,
     value: {
-      settings: { aspectRatio, durationSec, quality, fontFamily, themeColor, voiceName, voiceSpeed, detailLevel, includeAppLogo, channelName, includeSourcesOutro, burnCaptions, kenBurns },
+      settings: { aspectRatio, durationSec, quality, fontFamily, themeColor, voiceName, voiceSpeed, detailLevel, includeAppLogo, channelName, includeSourcesOutro, burnCaptions, kenBurns, backdropMode },
       scenes: scenes.map(({ backdropImage: _b, audioUrl: _a, ...rest }) => rest),
     },
     apply: (d) => {
@@ -132,6 +135,7 @@ export function VideoStudioView({
       setAspectRatio(x.aspectRatio); setDurationSec(x.durationSec); setQuality(x.quality); setFontFamily(x.fontFamily); setThemeColor(x.themeColor);
       setVoiceName(x.voiceName); setVoiceSpeed(x.voiceSpeed); setDetailLevel(x.detailLevel); setIncludeAppLogo(x.includeAppLogo); setChannelName(x.channelName);
       setIncludeSourcesOutro(x.includeSourcesOutro); setBurnCaptions(x.burnCaptions); setKenBurns(x.kenBurns);
+      if (x.backdropMode === 'none' || x.backdropMode === 'image') setBackdropMode(x.backdropMode);
       if (d.scenes.length && scenesRef.current.length === 0) setScenes(d.scenes as StudioScene[]);
     },
     isPristine: (v) => v.scenes.length === 0,
@@ -209,7 +213,7 @@ export function VideoStudioView({
     };
 
     let active = true;
-    loadBackdrop(currentScene.backdropImage).then((img) => {
+    loadBackdrop(backdropMode === 'none' ? undefined : currentScene.backdropImage).then((img) => {
       if (!active || !canvasRef.current) return;
       renderSceneToCanvas({
         canvas: canvasRef.current,
@@ -614,7 +618,7 @@ export function VideoStudioView({
       const drawn: Array<{ pngDataUrl: string; durationSec: number; audioUrl?: string; captionText?: string; hasImportedImage: boolean; hash: string; sceneIndex: number }> = [];
       for (let i = 0; i < scenes.length; i++) {
         const sc = scenes[i];
-        const img = await loadBackdrop(sc.backdropImage);
+        const img = await loadBackdrop(backdropMode === 'none' ? undefined : sc.backdropImage);
         renderSceneToCanvas({
           canvas: offscreen,
           scene: sc,
@@ -641,7 +645,7 @@ export function VideoStudioView({
           durationSec: sc.durationSec,
           audioUrl: sc.audioUrl,
           captionText: sc.narrationText,
-          hasImportedImage: Boolean(sc.backdropImage),
+          hasImportedImage: backdropMode === 'none' ? false : Boolean(sc.backdropImage),
           hash: await sha256OfPng(frameUrl),
           sceneIndex: i,
         });
@@ -931,6 +935,22 @@ export function VideoStudioView({
                 <option value="IBM Plex Sans Arabic">IBM Plex Sans Arabic</option>
                 <option value="Amiri">{t('vs_font_amiri')}</option>
               </select>
+            </label>
+
+            <label className="space-y-1">
+              <span className="font-medium block">{t('vs_f_backdrop')}</span>
+              <select
+                value={backdropMode}
+                data-testid="vs-backdrop-mode"
+                onChange={(e) => setBackdropMode(e.target.value === 'none' ? 'none' : 'image')}
+                className="w-full px-2.5 py-2 rounded-lg border border-[#E4E6E1] dark:border-[#243530] bg-[#F8F8F6] dark:bg-[#111B18]"
+              >
+                <option value="image">{t('vs_backdrop_image')}</option>
+                <option value="none">{t('vs_backdrop_none')}</option>
+              </select>
+              {backdropMode === 'none' && (
+                <span className="block text-[11px] leading-relaxed opacity-70">{t('vs_backdrop_none_note')}</span>
+              )}
             </label>
 
             <label className="space-y-1">
