@@ -23,9 +23,12 @@ test('depiction policy: prophet/companion visual requests and any human figure b
   assert.equal(textViolatesDepictionPolicy('خريطة طريق الهجرة'), false);
 });
 
-test('commons: only CC0 and CC BY licenses pass', () => {
-  for (const yes of ['CC0', 'CC BY 4.0', 'CC BY 3.0', 'CC-BY-2.0']) assert.equal(isAllowedLicense(yes), true, yes);
-  for (const no of ['CC BY-SA 4.0', 'CC BY-NC 2.0', 'CC BY-ND 4.0', 'Public domain', 'GFDL', 'Attribution', '', undefined]) {
+test('commons: CC0, CC BY, public domain and no-restrictions licenses pass', () => {
+  // Changed 2026-12-08: the filter used to drop "Public domain" and "No restrictions", which are the labels
+  // on most 19th-century sira engravings and photographs. A Masjid al-Haram 19th-century search returned 12
+  // results with 5 public domain, and all 5 were discarded silently, so the app looked like it had no images.
+  for (const yes of ['CC0', 'CC BY 4.0', 'CC BY 3.0', 'CC-BY-2.0', 'Public domain', 'No restrictions']) assert.equal(isAllowedLicense(yes), true, yes);
+  for (const no of ['CC BY-SA 4.0', 'CC BY-NC 2.0', 'CC BY-ND 4.0', 'GFDL', 'Attribution', '', undefined]) {
     assert.equal(isAllowedLicense(no as string), false, String(no));
   }
 });

@@ -623,7 +623,7 @@ export async function generateGroundedStory(
 
   const response = await ai.models.generateContent({
     model: MODELS.text,
-    contents: `طلب المستخدم: ${prompt}\nالتصنيف: ${category}\nالمدة المستهدفة للفيديو: ${targetDurationSec} ثانية (قرابة ${targetWordCount} كلمة عربية فصيحة).\n\nالمصادر المستخرجة من المكتبة:\n${sourcesBlock}`,
+    contents: `طلب المستخدم: ${prompt}\nالتصنيف: ${category}\nالمدة المستهدفة للفيديو: ${targetDurationSec} ثانية (قرابة ${targetWordCount} كلمة بالعامية المصرية).\n\nالمصادر المستخرجة من المكتبة:\n${sourcesBlock}`,
     config: {
       systemInstruction: `أنت كاتب وموثق قصص إسلامية.
 الضوابط الصارمة:

@@ -1431,9 +1431,12 @@ export function VideoStudioView({
                   <button
                     type="button"
                     onClick={() => {
-                      setCommonsIdx(commonsIdx === idx ? null : idx);
+                      const opening = commonsIdx !== idx;
+                      setCommonsIdx(opening ? idx : null);
                       setCommonsResults([]);
-                      setCommonsQuery('');
+                      // Start from the scene's own Arabic title: specific Arabic terms return the old
+                      // engravings and photographs that generic English queries miss.
+                      setCommonsQuery(opening ? (scene.title || '').trim() : '');
                     }}
                     className="font-medium text-[#0D5C46] dark:text-[#34D399] hover:underline cursor-pointer"
                   >
@@ -1449,7 +1452,7 @@ export function VideoStudioView({
                         <input
                           value={commonsQuery}
                           onChange={(e) => setCommonsQuery(e.target.value)}
-                          placeholder="e.g. Arabic calligraphy manuscript"
+                          placeholder={t('vs_commons_ph')}
                           className="flex-1 rounded border border-[#E4E6E1] bg-transparent px-2 py-1 dark:border-[#243530]"
                         />
                         <button

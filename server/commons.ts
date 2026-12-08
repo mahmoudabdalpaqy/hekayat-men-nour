@@ -24,10 +24,17 @@ export interface CommonsCandidate {
   credit: string;
 }
 
-/** Only CC0 and CC BY (any version). Not CC BY-SA, NC, ND, "public domain" labels, GFDL or unknown. */
+/**
+ * CC0 and CC BY (any version), plus the two Commons labels that grant the same freedom:
+ * "Public domain" and "No restrictions". Not CC BY-SA, NC, ND, GFDL or unknown.
+ */
 export function isAllowedLicense(shortName: string | undefined | null): boolean {
   const s = (shortName || '').trim();
   if (/^CC0\b/i.test(s) || /^CC[- ]?Zero\b/i.test(s)) return true;
+  // Commons uses these exact short names for files with no rights reserved; older sira material
+  // (engravings, photographs) is usually labelled one of them, and dropping them emptied searches.
+  if (/^Public domain\b/i.test(s)) return true;
+  if (/^No restrictions\b/i.test(s)) return true;
   if (!/^CC[- ]BY[- ]\d(\.\d)?(\s|$)/i.test(s)) return false;
   // Look at the license-element tokens only ("CC BY-SA 4.0"), not at jurisdiction names like Poland or Finland.
   const elements = s.replace(/^CC[- ]BY/i, '').replace(/\d+(\.\d+)?.*$/, '');
