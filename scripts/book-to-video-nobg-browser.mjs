@@ -42,6 +42,11 @@ const switched = await ev(`(()=>{const sel=document.querySelector('[data-testid=
   const set=Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype,'value').set; set.call(sel,'none');
   sel.dispatchEvent(new Event('change',{bubbles:true})); return sel.value;})()`);
 console.log('BACKDROP_MODE', switched);
+const q = await ev(`(()=>{const sels=[...document.querySelectorAll('select')];
+  const sel=sels.find(s=>[...s.options].some(o=>o.value==='480p'));if(!sel)return 'no-quality';
+  const set=Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype,'value').set; set.call(sel,'480p');
+  sel.dispatchEvent(new Event('change',{bubbles:true})); return sel.value;})()`);
+console.log('QUALITY', q);
 await sleep(3000);
 await shot('/tmp/book-video-nobg.png');
 const exported = await ev(`(()=>{const b=document.querySelector('[data-testid=vs-export-mp4]');if(!b||b.disabled)return false;b.click();return true})()`);
@@ -53,7 +58,7 @@ if (exported) {
   await shot('/tmp/book-video-review.png');
   if (dlg.shown) {
     await ev(`document.querySelector('[data-testid=vs-frame-review-confirm]').click()`);
-    await sleep(95000);
+    await sleep(150000);
     console.log('DONE', JSON.stringify(await ev(`(()=>{const m=document.querySelector('main')||document.body;const t=m.innerText;
       return {done:!!document.querySelector('[data-testid=vs-export-done]'), mp4:(t.match(/[^\\s]*\\.mp4/)||[])[0]||null, err:(t.match(/تعذر|رُفض|غير معتمد[^\\n]{0,90}/)||[])[0]||null};})()`)));
     await shot('/tmp/book-video-done.png');

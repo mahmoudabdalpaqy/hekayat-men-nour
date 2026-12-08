@@ -277,7 +277,11 @@ export function renderSceneToCanvas(params: {
   ctx.textAlign = 'left';
   ctx.fillStyle = palette.muted;
   ctx.font = `500 ${Math.round(w * 0.014)}px "IBM Plex Mono", monospace`;
-  ctx.fillText(`${sceneIndex + 1} / ${totalScenes}`, 52, topY);
+  // The page canvas inherits dir=rtl, which makes bidi reorder "1 / 4" into "4 / 1".
+  // Force left-to-right just for the counter so the scene number always comes first.
+  ctx.direction = 'ltr';
+  ctx.fillText(`${sceneIndex + 1} / ${Math.max(1, totalScenes)}`, 52, topY);
+  ctx.direction = 'inherit';
   ctx.restore();
 
   // Mode-specific central layout
@@ -407,14 +411,28 @@ export function renderSceneToCanvas(params: {
   ctx.beginPath();
   ctx.roundRect(subBoxX, subBoxY, subBoxW, subBoxH, 14);
   ctx.fill();
+  // Anything drawn past the bar is cut by the bar itself, so a long line can never spill over the slide.
+  ctx.clip();
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#FFFFFF';
-  const subFontSize = isPortrait ? Math.round(w * 0.032) : Math.round(w * 0.022);
-  ctx.font = `500 ${subFontSize}px "${config.fontFamily}", sans-serif`;
-  const subLines = wrapArabicText(ctx, scene.subtitleText || scene.narrationText, subBoxW - 60).slice(0, 3);
-  const lineH = subFontSize * 1.45;
+  let subFontSize = isPortrait ? Math.round(w * 0.032) : Math.round(w * 0.022);
+  const subText = scene.subtitleText || scene.narrationText;
+  const innerW = subBoxW - 60;
+  const measure = (size: number) => {
+    ctx.font = `500 ${size}px "${config.fontFamily}", sans-serif`;
+    return wrapArabicText(ctx, subText, innerW);
+  };
+  let subLines = measure(subFontSize);
+  // Shrink until the longest line fits the bar, so no line is cut and no line sits on top of another.
+  for (let guard = 0; guard < 8 && subLines.some((l) => ctx.measureText(l).width > innerW); guard++) {
+    subFontSize = Math.max(11, Math.round(subFontSize * 0.9));
+    subLines = measure(subFontSize);
+  }
+  const maxLines = Math.max(1, Math.floor((subBoxH - 8) / (subFontSize * 1.4)));
+  subLines = subLines.slice(0, Math.min(3, maxLines));
+  const lineH = subFontSize * 1.4;
   const startY = subBoxY + subBoxH / 2 - ((subLines.length - 1) * lineH) / 2;
   subLines.forEach((line, i) => {
     ctx.fillText(line, w / 2, startY + i * lineH);

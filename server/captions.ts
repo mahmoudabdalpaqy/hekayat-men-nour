@@ -56,24 +56,64 @@ function assEscape(text: string): string {
 
 /** ASS subtitle file text; libass does Arabic shaping and right-to-left ordering. */
 export function buildAss(segments: CaptionSegment[], width: number, height: number, fontName = 'Noto Sans Arabic'): string {
-  const fontSize = Math.round(Math.min(width, height) * 0.058);
+  const fontSize = Math.round(Math.min(width, height) * 0.052);
   const marginV = Math.round(height * (height > width ? 0.16 : 0.09));
-  const marginH = Math.round(width * 0.06);
+  const marginH = Math.round(width * 0.08);
+  const usable = Math.max(120, width - marginH * 2);
+  // Rough per-character advance for Arabic at this size; used to wrap before libass has to.
+  const charW = fontSize * 0.56;
+  const perLine = Math.max(12, Math.floor(usable / charW));
+  const wrapLines = (text: string): string[] => {
+    const words = text.split(' ').filter(Boolean);
+    const lines: string[] = [];
+    let line = '';
+    for (const word of words) {
+      if (line && (line + ' ' + word).length > perLine) {
+        lines.push(line);
+        line = word;
+      } else {
+        line = line ? `${line} ${word}` : word;
+      }
+    }
+    if (line) lines.push(line);
+    return lines.length ? lines : [text];
+  };
+  // Each line becomes its own cue, so every line gets a centred box of its own width.
+  // One cue with a hard line break made the second line's box sit off-centre under libass.
+  const cues: CaptionSegment[] = [];
+  for (const seg of segments) {
+    const lines = wrapLines(seg.text);
+    if (lines.length <= 1) {
+      cues.push({ ...seg, text: lines[0] ?? seg.text });
+      continue;
+    }
+    const totalChars = lines.reduce((a, l) => a + l.length, 0) || 1;
+    let cursor = seg.start;
+    const span = Math.max(0.4, seg.end - seg.start);
+    for (const line of lines.slice(0, 3)) {
+      const len = (line.length / totalChars) * span;
+      cues.push({ start: cursor, end: cursor + len, text: line });
+      cursor += len;
+    }
+  }
   const header = [
     '[Script Info]',
     'ScriptType: v4.00+',
     `PlayResX: ${width}`,
     `PlayResY: ${height}`,
-    'WrapStyle: 0',
+    'WrapStyle: 2',
+    'ScaledBorderAndShadow: yes',
     '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    `Style: Default,${fontName},${fontSize},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,2,${marginH},${marginH},${marginV},1`,
+    // BorderStyle 3 = opaque box behind the text, so white text stays readable on a white page.
+    // Shadow 0 and a 4px outline keep a single crisp copy of each glyph.
+    `Style: Default,${fontName},${fontSize},&H00FFFFFF,&H00FFFFFF,&H00000000,&HCC000000,-1,0,0,0,100,100,0,0,3,4,0,2,${marginH},${marginH},${marginV},1`,
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
   ];
-  const events = segments.map(
+  const events = cues.map(
     (s) => `Dialogue: 0,${assTime(s.start)},${assTime(s.end)},Default,,0,0,0,,${assEscape(s.text)}`
   );
   return [...header, ...events, ''].join('\n');
