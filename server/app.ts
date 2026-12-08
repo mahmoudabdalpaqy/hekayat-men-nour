@@ -1,4 +1,5 @@
 import { publicMessage } from './publicError.ts';
+import { LocalStepMissingError, localMissingMessage, probeLocalRender, renderLocalVideo } from './localRender.ts';
 import { writeFileAtomic } from './atomicFile.ts';
 import { buildAccountExport, deleteAccountData, DELETE_CONFIRM_PHRASE } from './accountData.ts';
 import { isDemoMode } from './demoMode.ts';
@@ -2147,6 +2148,47 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
       }
       console.error('Frame approval error:', err);
       res.status(500).json({ error: 'تعذر فحص الصورة.' });
+    }
+  });
+
+  // Local render: cards, voice, captions and assembly with free tools, no cloud and no key. The capability probe is
+  // what the studio asks before it shows the button, and a missing piece is named in Arabic instead of falling back
+  // to a locked service.
+  app.get('/api/studio/local-render/capabilities', security.requireAuth(), async (_req, res) => {
+    const caps = await probeLocalRender();
+    res.json({ ...caps, message: caps.ok ? null : localMissingMessage(caps.missing) });
+  });
+
+  app.post('/api/studio/local-render', security.requireAuth(), async (req, res) => {
+    try {
+      const auth = req.auth!;
+      const body = (req.body ?? {}) as { projectId?: unknown; width?: unknown; height?: unknown; fps?: unknown; voice?: unknown; scenes?: unknown };
+      const scenes = Array.isArray(body.scenes) ? (body.scenes as Array<Record<string, unknown>>) : [];
+      if (scenes.length === 0) {
+        res.status(400).json({ error: 'لا توجد مشاهد للتوليد المحلي.' });
+        return;
+      }
+      const num = (v: unknown, d: number, lo: number, hi: number) => {
+        const n = typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : d;
+        return Math.min(hi, Math.max(lo, n));
+      };
+      const result = await renderLocalVideo({
+        ownerId: auth.uid,
+        projectId: typeof body.projectId === 'string' && body.projectId.trim() ? body.projectId.trim() : `local_${Date.now()}`,
+        scenes,
+        width: num(body.width, 1280, 64, 1920),
+        height: num(body.height, 720, 64, 1920),
+        fps: num(body.fps, 24, 12, 60),
+        voice: typeof body.voice === 'string' && body.voice.trim() ? body.voice.trim() : undefined,
+      });
+      res.json(result);
+    } catch (e) {
+      if (e instanceof LocalStepMissingError) {
+        res.status(503).json({ error: e.message, code: 'LOCAL_STEP_MISSING', missing: e.missing });
+        return;
+      }
+      console.error('local render failed:', e);
+      res.status(500).json({ error: 'تعذر التوليد المحلي. تفاصيل الخطوة في سجل الخادم.' });
     }
   });
 
