@@ -10,6 +10,7 @@ import {
   Pause,
   Play,
   Send,
+  Cpu,
   Sparkles,
   Upload,
   Volume2,
@@ -116,6 +117,8 @@ export function VideoStudioView({
   const [exportingMp4, setExportingMp4] = useState(false);
   const [srtBusy, setSrtBusy] = useState(false);
   const [srtMsg, setSrtMsg] = useState<string | null>(null);
+  const [localBusy, setLocalBusy] = useState(false);
+  const [localMsg, setLocalMsg] = useState<string | null>(null);
   const [exportedUrl, setExportedUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Frames rendered at export size, shown to the reviewer before any of them is approved.
@@ -585,6 +588,39 @@ export function VideoStudioView({
       setError(err instanceof Error ? err.message : t('vs_err_img_use'));
     } finally {
       setCommonsBusy(false);
+    }
+  };
+
+  // Local render: free tools, no cloud, no key. The capability probe runs first, so a piece that is missing is named
+  // in Arabic before anything is drawn, and the button never spins on a step that cannot run.
+  const handleLocalRender = async () => {
+    if (scenes.length === 0) return;
+    setLocalBusy(true);
+    setLocalMsg(null);
+    try {
+      const capsRes = await authFetch('/api/studio/local-render/capabilities');
+      const caps = (await capsRes.json().catch(() => ({}))) as { ok?: boolean; message?: string };
+      if (!capsRes.ok || !caps.ok) {
+        setLocalMsg(caps.message || t('vs_local_missing'));
+        return;
+      }
+      const dims = getDimensions(aspectRatio, '720p');
+      const res = await authFetch('/api/studio/local-render', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectId: projectId || undefined, width: dims.width, height: dims.height, fps: 24, scenes }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { videoUrl?: string; totalDurationSec?: number; error?: string };
+      if (!res.ok || !data.videoUrl) {
+        setLocalMsg(data.error || t('vs_local_failed'));
+        return;
+      }
+      setExportedUrl(data.videoUrl);
+      setLocalMsg(t('vs_local_done', { seconds: Math.round(data.totalDurationSec ?? 0) }));
+    } catch (err) {
+      setLocalMsg(err instanceof Error ? err.message : t('vs_local_failed'));
+    } finally {
+      setLocalBusy(false);
     }
   };
 
@@ -1187,6 +1223,17 @@ export function VideoStudioView({
 
               <button
                 type="button"
+                data-testid="vs-local-render"
+                disabled={localBusy || scenes.length === 0 || !isOnline}
+                onClick={() => void handleLocalRender()}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg border border-[#0D5C46] text-[#0D5C46] dark:text-[#34D399] dark:border-[#34D399] text-xs font-medium disabled:opacity-50 cursor-pointer"
+              >
+                {localBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Cpu className="w-3.5 h-3.5" />}
+                <span>{t('vs_local_render')}</span>
+              </button>
+
+              <button
+                type="button"
                 data-testid="vs-download-srt"
                 disabled={srtBusy || scenes.length === 0}
                 onClick={() => void downloadSrt()}
@@ -1201,6 +1248,9 @@ export function VideoStudioView({
             )}
             {scenes.length > 0 && (
               <p data-testid="vs-export-hint" className="mt-2 text-xs opacity-70">{t('vs_export_first_hint')}</p>
+            )}
+            {localMsg && (
+              <p data-testid="vs-local-msg" className="mt-2 text-xs leading-relaxed opacity-90">{localMsg}</p>
             )}
           </div>
 
