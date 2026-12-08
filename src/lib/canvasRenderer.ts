@@ -252,16 +252,55 @@ export function renderSceneToCanvas(params: {
   const palette = THEME_PALETTES[config.mode === 'whiteboard' ? 'whiteboard' : config.themeColor] || THEME_PALETTES.emerald;
   const isPortrait = h > w;
 
+  // "الصفحة": the storytelling layout is a page, so it gets paper instead of the theme ground, and
+  // it moves in five small steps across the film (tone, grain, rule weight) so twenty scenes read
+  // as one page being turned rather than twenty slides. The steps are paper tones, never hue jumps:
+  // the dark-ground channel with gold is a different show, and this one must not look like it.
+  // The page is the channel's frame in every layout except the infographic one, which keeps its card.
+  // Gating this on 'storytelling' alone left the whiteboard mode drawing the page on a bare white
+  // ground with the old border and brand head, which is how a frame ends up half one design.
+  const isPage = config.mode !== 'infographic';
+  const paperStep = Math.min(4, Math.floor((sceneIndex / Math.max(1, totalScenes)) * 5));
+  const PAPER_TONES: readonly (readonly [number, number, number])[] = [
+    [247, 244, 234],
+    [245, 242, 231],
+    [243, 240, 228],
+    [241, 237, 224],
+    [238, 234, 220],
+  ];
+  const paper = PAPER_TONES[paperStep];
+
   ctx.direction = 'rtl';
-  ctx.fillStyle = palette.bg;
+  ctx.fillStyle = isPage ? `rgb(${paper[0]}, ${paper[1]}, ${paper[2]})` : palette.bg;
   ctx.fillRect(0, 0, w, h);
 
-  // Subtle decorative border frame
-  ctx.save();
-  ctx.strokeStyle = `${palette.gold}44`;
-  ctx.lineWidth = 2;
-  ctx.strokeRect(24, 24, w - 48, h - 48);
-  ctx.restore();
+  if (isPage) {
+    // Warm paper light at the top, a faint shadow at the foot, and grain so the ground is a surface
+    // rather than a fill. Deterministic per scene, so a re-render of the same book is identical.
+    const light = ctx.createLinearGradient(0, 0, 0, h);
+    light.addColorStop(0, 'rgba(255, 252, 244, 0.55)');
+    light.addColorStop(0.45, 'rgba(255, 252, 244, 0)');
+    light.addColorStop(1, 'rgba(120, 96, 54, 0.06)');
+    ctx.save();
+    ctx.fillStyle = light;
+    ctx.fillRect(0, 0, w, h);
+    let seed = 1337 + sceneIndex * 97 + paperStep * 13;
+    const rnd = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+    ctx.fillStyle = `rgba(90, 74, 44, ${(0.035 + paperStep * 0.006).toFixed(3)})`;
+    const dots = Math.round((w * h) / 500);
+    for (let i = 0; i < dots; i += 1) ctx.fillRect(rnd() * w, rnd() * h, 1, 1);
+    ctx.restore();
+  } else {
+    // Subtle decorative border frame (the page layout draws its own margin rule instead)
+    ctx.save();
+    ctx.strokeStyle = `${palette.gold}44`;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(24, 24, w - 48, h - 48);
+    ctx.restore();
+  }
 
   // Storytelling backdrop image with contrast scrim
   if (config.mode === 'storytelling' && backdropImg) {
@@ -276,8 +315,14 @@ export function renderSceneToCanvas(params: {
     } else {
       drawH = drawW / imgRatio;
     }
-    ctx.globalAlpha = scene.imageCredit ? 0.5 : 0.28;
+    ctx.globalAlpha = isPage ? (scene.imageCredit ? 0.22 : 0.14) : scene.imageCredit ? 0.5 : 0.28;
     ctx.drawImage(backdropImg, (w - drawW) / 2, (h - drawH) / 2, drawW, drawH);
+    if (isPage) {
+      // A cream veil keeps a photograph from turning the page into a slide.
+      ctx.globalAlpha = 0.55;
+      ctx.fillStyle = `rgb(${paper[0]}, ${paper[1]}, ${paper[2]})`;
+      ctx.fillRect(0, 0, w, h);
+    }
     ctx.restore();
   }
 
@@ -288,14 +333,23 @@ export function renderSceneToCanvas(params: {
   ctx.font = `600 ${Math.round(w * 0.017)}px "${config.fontFamily}", sans-serif`;
   ctx.fillStyle = palette.primary;
   ctx.textAlign = 'right';
-  const brandLabel = [
-    config.includeAppLogo ? 'حكايات من نور' : '',
-    config.channelName?.trim() || '',
-  ]
-    .filter(Boolean)
-    .join(' · ');
-  if (brandLabel) {
-    ctx.fillText(brandLabel, w - 52, topY);
+  // The app name and the channel name are often the same string; printing both reads as a mistake on
+  // a frame he publishes, so an identical part is kept once.
+  const brandParts = [config.includeAppLogo ? 'حكايات من نور' : '', (config.channelName || '').trim()].filter(
+    Boolean,
+  );
+  const brandLabel = Array.from(new Set(brandParts)).join(' · ');
+  // On a page the running head carries the book and nothing else. When the title is only the app name
+  // (a project made before a book is chosen) the head stays empty: printing the brand where the book
+  // belongs is the same mistake as printing it twice.
+  const pageTitle = (config.title || '').trim();
+  // Compared with invisible marks and spacing removed: the app name reaches a project title through the
+  // book pipeline and is not always byte-identical to the literal here, and a head that only repeats the
+  // brand is not a running head.
+  const squash = (s: string) => s.replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF\s]/g, '');
+  const headLabel = isPage ? (pageTitle && squash(pageTitle) !== squash('حكايات من نور') ? pageTitle : '') : brandLabel;
+  if (headLabel) {
+    ctx.fillText(headLabel, w - 52, topY);
   }
 
   ctx.textAlign = 'left';
@@ -406,37 +460,60 @@ export function renderSceneToCanvas(params: {
     }
     ctx.restore();
   } else {
-    // Whiteboard Animation & Storytelling Layout
-    const centerY = isPortrait ? h * 0.36 : h * 0.41;
-    const motifSize = isPortrait ? w * 0.42 : Math.min(h * 0.42, w * 0.28);
-    drawIslamicMotif(ctx, scene.visualMotif, w / 2, centerY - 20, motifSize, palette.primary, palette.gold, progress);
+    // "الصفحة" — the frame is a page, not a slide.
+    //
+    // One idea per frame: the sentence, set as the page's own text at the largest size that still fits
+    // three lines, hung from the right margin, with the citation as a footnote under a hairline. There
+    // is no icon and no card, because the sentence is the only thing that changes between frames and it
+    // has to carry the frame by itself.
+    const base = Math.min(w, h);
+    const marginX = Math.round(w * 0.075);
+    const maxW = w - marginX * 2;
+    const blockTop = Math.round(h * (isPortrait ? 0.22 : 0.28));
 
-    ctx.save();
-    ctx.textAlign = 'center';
-    ctx.fillStyle = palette.text;
-    const titleY = centerY + motifSize * 0.56;
     const titleFit = fitText(
       ctx,
       scene.title,
-      w - 140,
-      Math.round(w * 0.034),
+      maxW,
+      Math.round(base * 0.083),
       (px) => `700 ${px}px "Amiri", serif`,
       3,
-      Math.round(w * 0.024),
+      Math.round(base * 0.053),
     );
-    ctx.font = `700 ${titleFit.fontPx}px "Amiri", serif`;
-    titleFit.lines.forEach((line, i) => {
-      ctx.fillText(line, w / 2, titleY + i * Math.round(titleFit.fontPx * 1.32));
-    });
-    const titleLines = titleFit.lines;
 
-    // Source citation badge text (unboxed). With no real citation the whole line is skipped
-    // rather than leaving a bare "المرجع:" behind.
-    if (scene.sourceCitation && scene.sourceCitation.trim()) {
-      ctx.fillStyle = palette.gold;
-      ctx.font = `500 ${Math.round(w * 0.016)}px "${config.fontFamily}", sans-serif`;
-      ctx.fillText(`المرجع: ${scene.sourceCitation}`, w / 2, titleY + titleLines.slice(0, 2).length * Math.round(w * 0.045) + 12);
+    ctx.save();
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = '#1E2A24';
+    ctx.font = `700 ${titleFit.fontPx}px "Amiri", serif`;
+    let textY = blockTop + titleFit.fontPx;
+    for (const line of titleFit.lines) {
+      ctx.fillText(line, w - marginX, textY);
+      textY += Math.round(titleFit.fontPx * 1.32);
     }
+
+    // The footnote is the only element that proves the standard this channel holds, so it is set
+    // deliberately: a hairline first, then the citation under it. With no real citation the whole
+    // block is skipped rather than leaving a bare "المرجع:" behind.
+    if (scene.sourceCitation && scene.sourceCitation.trim()) {
+      const ruleW = Math.round(base * 0.16);
+      const ruleY = textY - Math.round(titleFit.fontPx * 0.34) + Math.round(h * 0.055);
+      ctx.fillStyle = 'rgba(176, 138, 62, 0.85)';
+      ctx.fillRect(w - marginX - ruleW, ruleY, ruleW, Math.max(1, Math.round(base * 0.0028)));
+      ctx.fillStyle = '#8A7444';
+      ctx.font = `500 ${Math.round(base * 0.030)}px "${config.fontFamily}", sans-serif`;
+      ctx.fillText(`المرجع: ${scene.sourceCitation}`, w - marginX, ruleY + Math.round(base * 0.052));
+    }
+
+    // Margin rule: the manuscript's frame line, on the side the text hangs from. It thins as the page
+    // turns, which is the only ornament this layout allows itself.
+    ctx.fillStyle = 'rgba(176, 138, 62, 0.45)';
+    ctx.fillRect(
+      w - Math.round(w * 0.044),
+      Math.round(h * 0.16),
+      Math.max(1, 2 - Math.floor(paperStep / 3)),
+      Math.round(h * 0.68),
+    );
     ctx.restore();
   }
 
