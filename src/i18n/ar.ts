@@ -816,4 +816,9 @@ export const ar = {
   ls_book: "كتاب",
   ls_app: "حياة من نور",
   ls_page_of: "صفحة {page}",
+  ls_speed: "السرعة",
+  ls_speed_slow: "بطيء",
+  ls_speed_normal: "عادي",
+  ls_speed_fast: "أسرع",
+  ls_speed_faster: "سريع خالص",
 };

@@ -27,7 +27,8 @@ console.log('login:', await click('تسجيل الدخول')); await sleep(5000)
 console.log('open library:', await click('المكتبة')); await sleep(3500);
 console.log('open starter book:', await clickSel('[data-testid=lib-continue-starter]'));
 const opened = await waitFor(`!!document.querySelector('[data-testid=sp-page-indicator]')`, 20000);
-console.log('reader open:', opened, 'page:', await ev(`document.querySelector('[data-testid=sp-page-indicator]')?.dataset.page`));
+const startPage = Number(await ev(`document.querySelector('[data-testid=sp-page-indicator]')?.dataset.page`));
+console.log('reader open:', opened, 'page:', startPage);
 console.log('listen bar present:', await ev(`!!document.querySelector('[data-testid=ls-bar]')`));
 await shot('/tmp/listen-1.png');
 const t0 = Date.now();
@@ -39,17 +40,24 @@ const audioState = await ev(`(()=>{const a=document.querySelector('audio');retur
 console.log('audio element:', JSON.stringify(audioState));
 await shot('/tmp/listen-2.png');
 // the page ends by itself and the reader moves on
-const advanced = await waitFor(`document.querySelector('[data-testid=sp-page-indicator]')?.dataset.page==='6'`, 90000);
-console.log('auto-advanced to page 6:', advanced);
+const advanced = await waitFor(`document.querySelector('[data-testid=sp-page-indicator]')?.dataset.page==='${startPage + 1}'`, 90000);
+console.log('auto-advanced to page', startPage + 1, ':', advanced);
 const tAdv = Date.now();
 const resumed = await waitFor(`(()=>{const a=document.querySelector('audio');return !!a && !!a.src && !a.paused && a.currentTime>0.2})()`, 40000);
-console.log('page 6 started playing by itself after', Math.round((Date.now() - tAdv) / 1000), 's:', resumed);
+console.log('next page started playing by itself after', Math.round((Date.now() - tAdv) / 1000), 's:', resumed);
 const audio2 = await ev(`(()=>{const a=document.querySelector('audio');return a?{t:+a.currentTime.toFixed(2),paused:a.paused,dur:+(a.duration||0).toFixed(2)}:null})()`);
-console.log('audio on page 6:', JSON.stringify(audio2));
+console.log('audio on the next page:', JSON.stringify(audio2));
 await sleep(2000);
 await shot('/tmp/listen-3.png');
 const voiceOptions = await ev(`[...document.querySelectorAll('[data-testid=ls-voice] option')].map(o=>o.value)`);
 console.log('voice options:', JSON.stringify(voiceOptions));
+// speed changes playback rate of the same audio, no re-render
+const rate0 = await ev(`document.querySelector('audio')?.playbackRate`);
+await ev(`(()=>{const s=document.querySelector('[data-testid=ls-speed]');if(!s)return false;s.value='1.3';s.dispatchEvent(new Event('change',{bubbles:true}));return true})()`);
+await sleep(600);
+const rate1 = await ev(`document.querySelector('audio')?.playbackRate`);
+console.log('playback rate', rate0, '->', rate1, 'still playing:', await ev(`(()=>{const a=document.querySelector('audio');return !!a && !a.paused})()`));
+console.log('speed options:', await ev(`[...document.querySelectorAll('[data-testid=ls-speed] option')].map(o=>o.value)`));
 console.log('stop:', await clickSel('[data-testid=ls-stop]'));
 await sleep(800);
 console.log('stopped:', await ev(`(()=>{const a=document.querySelector('audio');return a?{paused:a.paused,src:!!a.src}:null})()`));

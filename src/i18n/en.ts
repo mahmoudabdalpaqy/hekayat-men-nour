@@ -817,4 +817,9 @@ export const en: Record<keyof typeof ar, string> = {
   ls_book: "Book",
   ls_app: "Hayat Men Nour",
   ls_page_of: "page {page}",
+  ls_speed: "Speed",
+  ls_speed_slow: "Slow",
+  ls_speed_normal: "Normal",
+  ls_speed_fast: "Faster",
+  ls_speed_faster: "Fastest",
 };

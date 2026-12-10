@@ -27,10 +27,17 @@ export function ListenPlayer({ bookId, bookTitle, page, totalPages, onAdvance }:
   const [preparing, setPreparing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [voice, setVoice] = useState<Voice>('arzcs_male');
+  // Speed is playback speed, not synthesis speed: the audio is already on disk, so changing it is
+  // instant and costs nothing. Pitch stays the same (preservesPitch), so it does not sound sped up.
+  const [speed, setSpeed] = useState<number>(() => {
+    const saved = typeof localStorage !== 'undefined' ? Number(localStorage.getItem('hk-listen-speed')) : NaN;
+    return Number.isFinite(saved) && saved >= 0.5 && saved <= 2 ? saved : 1;
+  });
   const [readyPage, setReadyPage] = useState<number | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const urls = useRef<Map<string, string>>(new Map());
   const listeningRef = useRef(false);
+  const speedRef = useRef(1);
   const voiceRef = useRef<Voice>('arzcs_male');
   const advanceRef = useRef(onAdvance);
   advanceRef.current = onAdvance;
@@ -71,6 +78,8 @@ export function ListenPlayer({ bookId, bookTitle, page, totalPages, onAdvance }:
         const el = audioRef.current;
         if (!el) return;
         el.src = url;
+        el.playbackRate = speedRef.current;
+        el.preservesPitch = true;
         await el.play().catch(() => undefined);
         // Prepare the next page while this one plays: by the time it ends, the audio is on disk.
         if (p < totalPages) void loadPage(p + 1, v).catch(() => undefined);
@@ -98,6 +107,16 @@ export function ListenPlayer({ bookId, bookTitle, page, totalPages, onAdvance }:
   useEffect(() => {
     voiceRef.current = voice;
   }, [voice]);
+
+  useEffect(() => {
+    speedRef.current = speed;
+    if (audioRef.current) audioRef.current.playbackRate = speed;
+    try {
+      localStorage.setItem('hk-listen-speed', String(speed));
+    } catch {
+      // private mode: the speed just is not remembered
+    }
+  }, [speed]);
 
   useEffect(
     () => () => {
@@ -185,6 +204,22 @@ export function ListenPlayer({ bookId, bookTitle, page, totalPages, onAdvance }:
           <span>{t('ls_stop')}</span>
         </button>
       )}
+
+      <label className="flex items-center gap-1.5">
+        <span className="opacity-70">{t('ls_speed')}</span>
+        <select
+          data-testid="ls-speed"
+          aria-label={t('ls_speed')}
+          value={String(speed)}
+          onChange={(e) => setSpeed(Number(e.target.value))}
+          className="rounded border border-[#E4E6E1] dark:border-[#243530] bg-transparent px-1.5 py-0.5"
+        >
+          <option value="0.85">{t('ls_speed_slow')}</option>
+          <option value="1">{t('ls_speed_normal')}</option>
+          <option value="1.15">{t('ls_speed_fast')}</option>
+          <option value="1.3">{t('ls_speed_faster')}</option>
+        </select>
+      </label>
 
       <label className="flex items-center gap-1.5">
         <span className="opacity-70">{t('ls_voice')}</span>
