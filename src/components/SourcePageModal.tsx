@@ -2,6 +2,7 @@ import { useI18n } from '../i18n';
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, ExternalLink, FileText, X } from 'lucide-react';
 import { ReaderTools } from './ReaderTools';
+import { ListenPlayer } from './ListenPlayer';
 import { authFetch, getFreshIdToken, useAuthorizedMediaUrl } from '../lib/apiClient';
 
 interface PagePayload {
@@ -186,6 +187,16 @@ export function SourcePageModal({ bookId, initialPage, onClose }: SourcePageModa
             </button>
           </div>
         </div>
+
+        {bookId && (
+          <ListenPlayer
+            bookId={bookId}
+            bookTitle={data?.bookTitle ?? ''}
+            page={pageNum}
+            totalPages={data?.totalPages ?? 0}
+            onAdvance={goTo}
+          />
+        )}
 
         <div className="flex-1 overflow-y-auto p-6">
           {loading && (

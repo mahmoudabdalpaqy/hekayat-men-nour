@@ -1,5 +1,6 @@
 import { publicMessage } from './publicError.ts';
 import { LocalStepMissingError, localMissingMessage, probeLocalRender, renderLocalVideo } from './localRender.ts';
+import { SpeechNotInstalledError, isSpeechVoice, speakPage, speechPaths, type SpeechVoice } from './speech.ts';
 import { writeFileAtomic } from './atomicFile.ts';
 import { buildAccountExport, deleteAccountData, DELETE_CONFIRM_PHRASE } from './accountData.ts';
 import { isDemoMode } from './demoMode.ts';
@@ -813,6 +814,81 @@ export function createApiApp(options?: CreateApiAppOptions): Express {
       printedPageNumber: content.printedPageNumber,
       text: content.text,
     });
+  });
+
+  // Read a book page aloud with the local Egyptian voice (free, offline, CPU only, no key).
+  // One page at a time on purpose: a long book is listened to page by page, and nothing is rendered
+  // until he reaches it. The audio is cached per owner, so listening again is instant.
+  app.post('/api/library/book/:bookId/speech', security.requireAuth(), async (req, res) => {
+    const auth = req.auth!;
+    const { bookId } = req.params;
+    if (!isValidSafeId(bookId)) {
+      res.status(400).json({ error: 'معرّف الكتاب غير صالح.' });
+      return;
+    }
+    const page = Math.max(1, parseInt(String((req.body as { page?: unknown })?.page ?? '1'), 10) || 1);
+    const requested = (req.body as { voice?: unknown })?.voice;
+    const voice: SpeechVoice = isSpeechVoice(requested) ? requested : 'arzcs_male';
+    const content = await getBookPageContent(bookId, page, undefined, dataDir);
+    if (!content) {
+      res.status(404).json({ error: 'لم يتم العثور على الصفحة المطلوبة في الفهرس.' });
+      return;
+    }
+    if (content.ownerId !== auth.uid && content.ownerId !== STARTER_OWNER_ID) {
+      res.status(403).json({ error: 'لا تملك صلاحية قراءة كتب عميل آخر.' });
+      return;
+    }
+    if (!content.text || !content.text.trim()) {
+      res.status(422).json({ error: 'هذه الصفحة ليس فيها نص مقروء (صورة أو صفحة فارغة).' });
+      return;
+    }
+    try {
+      const spoken = await speakPage({
+        ownerId: auth.uid,
+        bookId,
+        page,
+        text: content.text,
+        voice,
+        dataDir,
+      });
+      res.json({
+        ...spoken,
+        audioUrl: `/api/library/book/${encodeURIComponent(bookId)}/speech/${page}.mp3?voice=${voice}`,
+        totalPages: content.totalPages,
+      });
+    } catch (err) {
+      if (err instanceof SpeechNotInstalledError) {
+        res.status(503).json({ error: err.message, missing: ['egyptian-voice'] });
+        return;
+      }
+      res.status(500).json({ error: publicMessage(err, 'تعذر تجهيز الصوت لهذه الصفحة.') });
+    }
+  });
+
+  // The audio itself. Path is resolved inside the caller's own tenant only, so one owner can never
+  // reach another owner's files, and no book id from the URL is trusted as a path.
+  app.get('/api/library/book/:bookId/speech/:file', security.requireAuth(), async (req, res) => {
+    const auth = req.auth!;
+    const { bookId, file } = req.params;
+    if (!isValidSafeId(bookId)) {
+      res.status(400).json({ error: 'معرّف الكتاب غير صالح.' });
+      return;
+    }
+    const match = /^(\d+)\.mp3$/.exec(file);
+    if (!match) {
+      res.status(404).json({ error: 'ملف الصوت غير موجود.' });
+      return;
+    }
+    const requested = req.query.voice;
+    const voice: SpeechVoice = isSpeechVoice(requested) ? requested : 'arzcs_male';
+    const { mp3 } = speechPaths(dataDir, auth.uid, bookId, parseInt(match[1], 10), voice);
+    if (!fs.existsSync(mp3)) {
+      res.status(404).json({ error: 'الصوت لسه متجهزش لهذه الصفحة.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.sendFile(mp3);
   });
 
   // Chapter index of one book (mandate 9.2): the detected sections in page order, first page of each.

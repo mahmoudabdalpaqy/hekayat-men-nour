@@ -1,0 +1,21 @@
+// hekayat episode overrides: ق stays q; 3rd-person ـه is Cairene /o/
+أسقف	?usquf
+الصدقة	?es[s[adaqa
+بيقبل	biqbal
+فقيده	faqi:da
+قاله	q'a:lo
+قالهاله	qalh'a:lo
+قرب	qarrab
+قوم	qo:m
+واتنقل	witnaqal
+وقت	waqt
+إنه	'inno
+حبسه	H'abaso
+دينه	d'i:no
+صاحبه	s['a.Hbo
+علامته	Aal'amto
+لنفسه	lin'afso
+منه	m'inno
+وبعده	wub'aAdo
+وحبسه	wuHab'aso
+دينهم	d'inhom
