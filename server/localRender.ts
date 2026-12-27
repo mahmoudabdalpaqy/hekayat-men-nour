@@ -36,6 +36,11 @@ export class LocalStepMissingError extends Error {
   }
 }
 
+export const DEFAULT_VOICE_ENGINE = 'egyptian';
+export const DEFAULT_VOICE = 'arzcs_male';
+const EGY_MODEL_DIR =
+  process.env.HEKAYAT_EGY_MODEL_DIR || path.join(ROOT, 'tools', 'hekayat-oss', 'models', 'tiny-voca-neural');
+
 const PIECE_NAMES: Record<string, string> = {
   ffmpeg: 'ffmpeg (تجميع الفيديو)',
   ffprobe: 'ffprobe (قراءة مدة الملفات)',
@@ -43,6 +48,8 @@ const PIECE_NAMES: Record<string, string> = {
   pillow: 'مكتبة الرسم Pillow (pip install pillow)',
   node: 'Node 22 أو أحدث',
   python: 'بايثون 3',
+  'egy-model': 'محرّك الصوت المصري المحلي (نزّله بالأمر: bash tools/hekayat-oss/setup_egy_voice.sh)',
+  torch: 'مكتبة torch للصوت المحلي (pip install torch numpy --index-url https://download.pytorch.org/whl/cpu)',
 };
 
 /** The Arabic message for a probe result: it names what is missing and never pretends the step ran. */
@@ -61,7 +68,7 @@ export function localMissingMessage(missing: string[]): string {
 let cached: { at: number; caps: LocalCapabilities } | null = null;
 
 /** Asks the layer what it has. Cached briefly: the probe spawns Python. */
-export async function probeLocalRender(force = false): Promise<LocalCapabilities> {
+export async function probeLocalRender(force = false, voiceEngine: string = DEFAULT_VOICE_ENGINE): Promise<LocalCapabilities> {
   if (!force && cached && Date.now() - cached.at < CAPABILITIES_TTL_MS) return cached.caps;
   const parse = (text: string): LocalCapabilities | null => {
     try {
@@ -72,10 +79,19 @@ export async function probeLocalRender(force = false): Promise<LocalCapabilities
     }
   };
   try {
-    const { stdout } = await execFileAsync(PYTHON, [path.join(LOCAL_LAYER_DIR, 'run.py'), '--capabilities'], {
-      cwd: LOCAL_LAYER_DIR,
-      timeout: 30_000,
-    });
+    const { stdout } = await execFileAsync(
+      PYTHON,
+      [
+        path.join(LOCAL_LAYER_DIR, 'run.py'),
+        '--capabilities',
+        '--voice-engine', voiceEngine,
+        '--egy-model-dir', EGY_MODEL_DIR,
+      ],
+      {
+        cwd: LOCAL_LAYER_DIR,
+        timeout: 30_000,
+      }
+    );
     const caps = parse(stdout);
     if (caps) {
       cached = { at: Date.now(), caps };
@@ -102,6 +118,7 @@ export interface LocalRenderParams {
   height: number;
   fps: number;
   voice?: string;
+  voiceEngine?: string;
   dataDir?: string;
 }
 
@@ -115,17 +132,22 @@ export interface LocalRenderResult {
 }
 
 export async function renderLocalVideo(params: LocalRenderParams): Promise<LocalRenderResult> {
-  const caps = await probeLocalRender();
+  const voiceEngine = params.voiceEngine ?? DEFAULT_VOICE_ENGINE;
+  const caps = await probeLocalRender(false, voiceEngine);
   if (!caps.ok) throw new LocalStepMissingError(caps.missing);
 
   const dirs = ensureTenantDirectories(params.dataDir ?? DATA_DIR, params.ownerId);
   const work = path.join(dirs.tmpRender, `local_${params.projectId}_${Date.now()}`);
   fs.mkdirSync(work, { recursive: true });
   const scenesPath = path.join(work, 'scenes.json');
-  const voice = params.voice ?? 'ar_JO-kareem-medium';
+  const voice = params.voice ?? (voiceEngine === 'egyptian' ? DEFAULT_VOICE : 'ar_JO-kareem-medium');
   fs.writeFileSync(
     scenesPath,
-    JSON.stringify({ width: params.width, height: params.height, fps: params.fps, voice, scenes: params.scenes }, null, 2),
+    JSON.stringify(
+      { width: params.width, height: params.height, fps: params.fps, voice, voiceEngine, scenes: params.scenes },
+      null,
+      2
+    ),
     'utf8'
   );
 
@@ -139,6 +161,8 @@ export async function renderLocalVideo(params: LocalRenderParams): Promise<Local
       '--width', String(params.width),
       '--height', String(params.height),
       '--fps', String(params.fps),
+      '--voice-engine', voiceEngine,
+      '--egy-model-dir', EGY_MODEL_DIR,
     ],
     { cwd: LOCAL_LAYER_DIR, timeout: 20 * 60 * 1000, maxBuffer: 16 * 1024 * 1024 }
   );
