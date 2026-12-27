@@ -14,41 +14,94 @@ export interface RenderConfig {
   showSubtitleBar?: boolean;
 }
 
-const THEME_PALETTES: Record<
-  string,
-  { bg: string; card: string; primary: string; gold: string; text: string; muted: string }
-> = {
+/**
+ * Four themes, one family.
+ *
+ * Every theme is a paper ground from the same family, with the same gold rule and the same drawn
+ * ornament - the themes differ in the paper's temperature and in one dark member, never in the
+ * visual language. Before this, parchment swapped its gold and its ink (a green rule and brown
+ * "primary"), night carried a different green, and the three light themes were three unrelated
+ * greys, which is what makes a frame read as pasted in from another design.
+ *
+ * `paper` is the five-step tone ramp a film walks through from the first scene to the last, so the
+ * ground shifts like a page turning rather than jumping. Parchment keeps the exact tones that were
+ * approved, so the default look does not move.
+ */
+export interface ThemePalette {
+  bg: string;
+  card: string;
+  primary: string;
+  gold: string;
+  text: string;
+  muted: string;
+  dark: boolean;
+  paper: readonly (readonly [number, number, number])[];
+}
+
+export const THEME_PALETTES: Record<string, ThemePalette> = {
   whiteboard: {
-    bg: '#FFFFFF',
-    card: '#F7F8F6',
+    bg: '#FCFCFA',
+    card: '#FFFFFF',
     primary: '#0D5C46',
     gold: '#B48327',
     text: '#14201B',
     muted: '#5A6962',
+    dark: false,
+    paper: [
+      [252, 252, 250],
+      [251, 251, 248],
+      [250, 250, 246],
+      [249, 248, 244],
+      [247, 246, 242],
+    ],
   },
   emerald: {
-    bg: '#F4F6F2',
+    bg: '#F6F8F3',
     card: '#FFFFFF',
     primary: '#0D5C46',
     gold: '#B48327',
     text: '#14201B',
     muted: '#4F5E57',
+    dark: false,
+    paper: [
+      [246, 248, 243],
+      [245, 247, 241],
+      [244, 246, 239],
+      [243, 245, 237],
+      [241, 243, 235],
+    ],
   },
   parchment: {
     bg: '#FBF7EE',
     card: '#FFFDF8',
-    primary: '#7A5416',
-    gold: '#0D5C46',
+    primary: '#0D5C46',
+    gold: '#B48327',
     text: '#241B0E',
     muted: '#6A5B47',
+    dark: false,
+    paper: [
+      [247, 244, 234],
+      [245, 242, 231],
+      [243, 240, 228],
+      [241, 237, 224],
+      [238, 234, 220],
+    ],
   },
   night: {
-    bg: '#0D1714',
+    bg: '#101A16',
     card: '#162420',
     primary: '#34D399',
     gold: '#E5C88B',
     text: '#F1F5F3',
     muted: '#9AB0A6',
+    dark: true,
+    paper: [
+      [16, 26, 22],
+      [17, 27, 23],
+      [18, 28, 24],
+      [19, 29, 25],
+      [20, 30, 26],
+    ],
   },
 };
 
@@ -261,26 +314,28 @@ export function renderSceneToCanvas(params: {
   // ground with the old border and brand head, which is how a frame ends up half one design.
   const isPage = config.mode !== 'infographic';
   const paperStep = Math.min(4, Math.floor((sceneIndex / Math.max(1, totalScenes)) * 5));
-  const PAPER_TONES: readonly (readonly [number, number, number])[] = [
-    [247, 244, 234],
-    [245, 242, 231],
-    [243, 240, 228],
-    [241, 237, 224],
-    [238, 234, 220],
-  ];
-  const paper = PAPER_TONES[paperStep];
+  const paper = palette.paper[paperStep];
 
   ctx.direction = 'rtl';
-  ctx.fillStyle = isPage ? `rgb(${paper[0]}, ${paper[1]}, ${paper[2]})` : palette.bg;
+  ctx.fillStyle = `rgb(${paper[0]}, ${paper[1]}, ${paper[2]})`;
   ctx.fillRect(0, 0, w, h);
 
-  if (isPage) {
+  // One ground for every layout. The page and the card differ in what sits on the paper - a margin
+  // rule and the sentence, or a framed ornament - never in the paper itself, so no frame in a film
+  // looks like it came from another design.
+  {
     // Warm paper light at the top, a faint shadow at the foot, and grain so the ground is a surface
     // rather than a fill. Deterministic per scene, so a re-render of the same book is identical.
     const light = ctx.createLinearGradient(0, 0, 0, h);
-    light.addColorStop(0, 'rgba(255, 252, 244, 0.55)');
-    light.addColorStop(0.45, 'rgba(255, 252, 244, 0)');
-    light.addColorStop(1, 'rgba(120, 96, 54, 0.06)');
+    if (palette.dark) {
+      light.addColorStop(0, 'rgba(120, 160, 140, 0.10)');
+      light.addColorStop(0.45, 'rgba(120, 160, 140, 0)');
+      light.addColorStop(1, 'rgba(0, 0, 0, 0.18)');
+    } else {
+      light.addColorStop(0, 'rgba(255, 252, 244, 0.55)');
+      light.addColorStop(0.45, 'rgba(255, 252, 244, 0)');
+      light.addColorStop(1, 'rgba(120, 96, 54, 0.06)');
+    }
     ctx.save();
     ctx.fillStyle = light;
     ctx.fillRect(0, 0, w, h);
@@ -289,16 +344,23 @@ export function renderSceneToCanvas(params: {
       seed = (seed * 1664525 + 1013904223) % 4294967296;
       return seed / 4294967296;
     };
-    ctx.fillStyle = `rgba(90, 74, 44, ${(0.035 + paperStep * 0.006).toFixed(3)})`;
+    ctx.fillStyle = palette.dark
+      ? `rgba(210, 230, 220, ${(0.02 + paperStep * 0.004).toFixed(3)})`
+      : `rgba(90, 74, 44, ${(0.035 + paperStep * 0.006).toFixed(3)})`;
     const dots = Math.round((w * h) / 500);
     for (let i = 0; i < dots; i += 1) ctx.fillRect(rnd() * w, rnd() * h, 1, 1);
     ctx.restore();
-  } else {
-    // Subtle decorative border frame (the page layout draws its own margin rule instead)
+  }
+
+  if (!isPage) {
+    // The infographic card: the same paper as the page and the same gold rule around it. The ornament
+    // in this layout is the scene's own motif, drawn by the card below; a second watermark behind an
+    // opaque card would be drawing nobody ever sees, so there is exactly one ornament per frame.
     ctx.save();
-    ctx.strokeStyle = `${palette.gold}44`;
-    ctx.lineWidth = 2;
-    ctx.strokeRect(24, 24, w - 48, h - 48);
+    ctx.strokeStyle = `${palette.gold}66`;
+    ctx.lineWidth = Math.max(2, Math.round(Math.min(w, h) * 0.0028));
+    const inset = Math.round(Math.min(w, h) * 0.03);
+    ctx.strokeRect(inset, inset, w - inset * 2, h - inset * 2);
     ctx.restore();
   }
 
@@ -484,7 +546,9 @@ export function renderSceneToCanvas(params: {
     ctx.save();
     ctx.textAlign = 'right';
     ctx.textBaseline = 'alphabetic';
-    ctx.fillStyle = '#1E2A24';
+    // The title takes the theme's ink. It used to be a hardcoded dark green, which made the title
+    // vanish on the dark member of the family - a frame that looked like two designs at once.
+    ctx.fillStyle = palette.text;
     ctx.font = `700 ${titleFit.fontPx}px "Amiri", serif`;
     let textY = blockTop + titleFit.fontPx;
     for (const line of titleFit.lines) {
@@ -498,16 +562,16 @@ export function renderSceneToCanvas(params: {
     if (scene.sourceCitation && scene.sourceCitation.trim()) {
       const ruleW = Math.round(base * 0.16);
       const ruleY = textY - Math.round(titleFit.fontPx * 0.34) + Math.round(h * 0.055);
-      ctx.fillStyle = 'rgba(176, 138, 62, 0.85)';
+      ctx.fillStyle = `${palette.gold}D9`;
       ctx.fillRect(w - marginX - ruleW, ruleY, ruleW, Math.max(1, Math.round(base * 0.0028)));
-      ctx.fillStyle = '#8A7444';
+      ctx.fillStyle = palette.muted;
       ctx.font = `500 ${Math.round(base * 0.030)}px "${config.fontFamily}", sans-serif`;
       ctx.fillText(`المرجع: ${scene.sourceCitation}`, w - marginX, ruleY + Math.round(base * 0.052));
     }
 
     // Margin rule: the manuscript's frame line, on the side the text hangs from. It thins as the page
     // turns, which is the only ornament this layout allows itself.
-    ctx.fillStyle = 'rgba(176, 138, 62, 0.45)';
+    ctx.fillStyle = `${palette.gold}73`;
     ctx.fillRect(
       w - Math.round(w * 0.044),
       Math.round(h * 0.16),
