@@ -40,8 +40,9 @@ export function isSpeechVoice(v: unknown): v is SpeechVoice {
 export class SpeechNotInstalledError extends Error {
   constructor() {
     super(
-      'القراءة الصوتية غير مثبتة على هذا الجهاز: محرّك الصوت المصري المحلي ناقص. ' +
-        'شغّل bash tools/hekayat-oss/setup_egy_voice.sh مرة واحدة (بلا مفتاح وبلا إنترنت بعد التنزيل).'
+      'القراءة الصوتية مش جاهزة على الجهاز ده: محرّك الصوت المصري المحلي مش متسطّب. ' +
+        'جهّز مجلد الصوت (hekayat-voice) وحدّد مكانه في HEKAYAT_PYTHON و HEKAYAT_EGY_MODEL_DIR، ' +
+        'وبعدها القراءة تشتغل بلا إنترنت.'
     );
   }
 }
